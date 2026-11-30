@@ -2,10 +2,11 @@
  * СГЕНЕРИРОВАНО из таблицы кейсов.
  *
  * Призы отсортированы по цене: rarity 1 — самый дешёвый и частый,
- * последний rarity — самый дорогой и редкий. Веса подобраны так, что
- * возврат игроку (RTP) каждого кейса ≈ 92%, сумма весов = 10 000
- * (1 вес = 0,01% шанса). Эти же данные лежат в backend/cases_data.py —
- * менять нужно синхронно, иначе клиент и сервер разойдутся.
+ * последний rarity — самый дорогой и редкий. Сумма весов = 10 000
+ * (1 вес = 0,01% шанса). Фактический RTP считается по весам: у большинства
+ * кейсов ~65%, у «Легендарного» ~92%, у «Бедного шейха» ~46%.
+ * Эти же данные лежат в backend/cases_data.py — менять нужно синхронно,
+ * иначе клиент и сервер разойдутся.
  */
 
 export type CasePrize = {
@@ -32,6 +33,19 @@ export type CaseDef = {
 
 const RAW: { id: string; title: string; price: number; box: string;
   prizes: [string, string, number, string, number, number][] }[] = [
+  {
+    id: "start", title: "Старт", price: 1, box: "ice",
+    prizes: [
+      ["start-bear", "Мишка", 0.15, "classic-bear.png", 1451, 1],
+      ["start-heart", "Сердце", 0.15, "classic-heart.png", 1460, 2],
+      ["start-rose", "Роза", 0.25, "classic-rose.png", 1200, 3],
+      ["start-rocket", "Ракета", 0.50, "classic-rocket.png", 2000, 4],
+      ["start-champagne", "Шампанское", 0.50, "classic-champagne.png", 2000, 5],
+      ["start-diamond", "Алмаз", 1.00, "classic-diamond.png", 1500, 6],
+      ["vicecream", "Vice Cream", 4.69, "vicecream.png", 299, 7],
+      ["bunnymuffin", "Bunny Muffin", 9.59, "bunnymuffin.png", 90, 8],
+    ],
+  },
   {
     id: "surprise", title: "Сюрприз", price: 9, box: "ice",
     prizes: [
@@ -101,6 +115,51 @@ const RAW: { id: string; title: string; price: number; box: string;
     ],
   },
   {
+    id: "newyear", title: "Новогодний", price: 12, box: "gold",
+    prizes: [
+      ["candycane", "Candy Cane", 4.84, "candycane.png", 1180, 1],
+      ["xmasstocking", "Xmas Stocking", 4.85, "xmasstocking.png", 1150, 2],
+      ["holidaydrink", "Holiday Drink", 5.14, "holidaydrink.png", 800, 3],
+      ["freshsocks", "Fresh Socks", 5.19, "freshsocks.png", 800, 4],
+      ["spicedwine", "Spiced Wine", 5.55, "spicedwine.png", 750, 5],
+      ["gingercookie", "Ginger Cookie", 5.60, "gingercookie.png", 750, 6],
+      ["bdaycandle", "B-Day Candle", 5.61, "bdaycandle.png", 700, 7],
+      ["winterwreath", "Winter Wreath", 5.64, "winterwreath.png", 700, 8],
+      ["partysparkler", "Party Sparkler", 5.70, "partysparkler.png", 700, 9],
+      ["deskcalendar", "Desk Calendar", 6.02, "deskcalendar.png", 500, 10],
+      ["bowtie", "Bow Tie", 6.30, "bowtie.png", 400, 11],
+      ["snowglobe", "Snow Globe", 8.10, "snowglobe.png", 300, 12],
+      ["santahat", "Santa Hat", 8.40, "santahat.png", 250, 13],
+      ["joyfulbundle", "Joyful Bundle", 9.23, "joyfulbundle.png", 150, 14],
+      ["snowmittens", "Snow Mittens", 9.49, "snowmittens.png", 150, 15],
+      ["sleighbell", "Sleigh Bell", 10.50, "sleighbell.png", 100, 16],
+      ["hangingstar", "Hanging Star", 10.80, "hangingstar.png", 50, 17],
+      ["jinglebells", "Jingle Bells", 10.90, "jinglebells.png", 50, 18],
+      ["voodoodoll", "Voodoo Doll", 42.80, "voodoodoll.png", 180, 19],
+      ["nekohelmet", "Neko Helmet", 43.20, "nekohelmet.png", 150, 20],
+      ["bondedring", "Bonded Ring", 47.70, "bondedring.png", 190, 21],
+    ],
+  },
+  {
+    id: "memes", title: "Мемы", price: 15, box: "ember",
+    prizes: [
+      ["jollychimp", "Jolly Chimp", 8.86, "jollychimp.png", 5000, 1],
+      ["evileye", "Evil Eye", 9.31, "evileye.png", 2000, 2],
+      ["bunnymuffin", "Bunny Muffin", 9.59, "bunnymuffin.png", 1200, 3],
+      ["jellybunny", "Jelly Bunny", 10.00, "jellybunny.png", 700, 4],
+      ["mythmask", "Myth Mask", 10.90, "mythmask.png", 400, 5],
+      ["madpumpkin", "Mad Pumpkin", 12.90, "madpumpkin.png", 250, 6],
+      ["skullflower", "Skull Flower", 13.20, "skullflower.png", 110, 7],
+      ["flyingbroom", "Flying Broom", 13.70, "flyingbroom.png", 100, 8],
+      ["snoopcigar", "Snoop Cigar", 17.30, "snoopcigar.png", 100, 9],
+      ["ufcstrike", "UFC Strike", 19.30, "ufcstrike.png", 60, 10],
+      ["khabibspapakha", "Khabib's Papakha", 30.00, "khabibspapakha.png", 40, 11],
+      ["voodoodoll", "Voodoo Doll", 42.80, "voodoodoll.png", 20, 12],
+      ["nekohelmet", "Neko Helmet", 43.20, "nekohelmet.png", 10, 13],
+      ["bondedring", "Bonded Ring", 47.70, "bondedring.png", 10, 14],
+    ],
+  },
+  {
     id: "collect", title: "Коллекционный", price: 33, box: "ember",
     prizes: [
       ["jellybunny", "Jelly Bunny", 10.0, "jellybunny.png", 310, 1],
@@ -142,6 +201,28 @@ const RAW: { id: string; title: string; price: number; box: string;
     ],
   },
   {
+    id: "steel", title: "Стальной", price: 90, box: "steel",
+    prizes: [
+      ["sharptongue", "Sharp Tongue", 51.4, "sharptongue.png", 4597, 1],
+      ["kissedfrog", "Kissed Frog", 55.6, "kissedfrog.png", 2700, 2],
+      ["swisswatch", "Swiss Watch", 65.6, "swisswatch.png", 1080, 3],
+      ["magicpotion", "Magic Potion", 67.4, "magicpotion.png", 540, 4],
+      ["gemsignet", "Gem Signet", 72.4, "gemsignet.png", 338, 5],
+      ["minioscar", "Mini Oscar", 75.0, "minioscar.png", 203, 6],
+      ["lowrider", "Low Rider", 79.5, "lowrider.png", 135, 7],
+      ["artisanbrick", "Artisan Brick", 80.5, "artisanbrick.png", 108, 8],
+      ["iongem", "Ion Gem", 81.9, "iongem.png", 81, 9],
+      ["perfumebottle", "Perfume Bottle", 90.8, "perfumebottle.png", 81, 10],
+      ["westsidesign", "Westside Sign", 126.4, "westsidesign.png", 54, 11],
+      ["mightyarm", "Mighty Arm", 128.5, "mightyarm.png", 34, 12],
+      ["nailbracelet", "Nail Bracelet", 140.7, "nailbracelet.png", 20, 13],
+      ["astralshard", "Astral Shard", 142.8, "astralshard.png", 11, 14],
+      ["lootbag", "Loot Bag", 143.5, "lootbag.png", 7, 15],
+      ["durovsglasses", "Durov's Glasses", 148.6, "durovsglasses.png", 6, 16],
+      ["heroichelmet", "Heroic Helmet", 186.9, "heroichelmet.png", 5, 17],
+    ],
+  },
+  {
     id: "exclusive", title: "Эксклюзив", price: 140, box: "plum",
     prizes: [
       ["sharptongue", "Sharp Tongue", 51.4, "sharptongue.png", 753, 1],
@@ -160,6 +241,19 @@ const RAW: { id: string; title: string; price: number; box: string;
       ["astralshard", "Astral Shard", 142.8, "astralshard.png", 534, 14],
       ["lootbag", "Loot Bag", 143.5, "lootbag.png", 533, 15],
       ["durovsglasses", "Durov's Glasses", 148.6, "durovsglasses.png", 527, 16],
+    ],
+  },
+  {
+    id: "space", title: "Космос", price: 250, box: "plum",
+    prizes: [
+      ["astralshard", "Astral Shard", 142.8, "astralshard.png", 4500, 1],
+      ["lootbag", "Loot Bag", 143.5, "lootbag.png", 2000, 2],
+      ["durovsglasses", "Durov's Glasses", 148.6, "durovsglasses.png", 1500, 3],
+      ["heroichelmet", "Heroic Helmet", 186.9, "heroichelmet.png", 1200, 4],
+      ["preciouspeach", "Precious Peach", 275.4, "preciouspeach.png", 400, 5],
+      ["scaredcat", "Scared Cat", 289.7, "scaredcat.png", 250, 6],
+      ["durovscap", "Durov's Cap", 428.4, "durovscap.png", 100, 7],
+      ["resistancedog", "Resistance Dog", 524.3, "resistancedog.png", 50, 8],
     ],
   },
   {

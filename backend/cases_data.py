@@ -1,10 +1,28 @@
 """СГЕНЕРИРОВАНО из таблицы кейсов.
 
 Призы отсортированы по цене: rarity 1 — самый дешёвый и частый.
-Веса подобраны под RTP ≈ 92%, сумма весов в каждом кейсе = 10 000.
+Сумма весов в каждом кейсе = 10 000. Фактический RTP считается по весам:
+у большинства кейсов ~65%, у «Легендарного» ~92%, у «Бедного шейха» ~46%.
+Глобальный коэффициент 0.8 дополнительно снижает выплаты.
 """
 
 CASES: list[dict] = [
+    {
+        "id": "start",
+        "title": "Старт",
+        "price": 1,
+        "box": "ice",
+        "prizes": [
+            {"id": "start-bear", "name": "Мишка", "value": 0.15, "image": "classic-bear.png", "weight": 1451, "rarity": 1},
+            {"id": "start-heart", "name": "Сердце", "value": 0.15, "image": "classic-heart.png", "weight": 1460, "rarity": 2},
+            {"id": "start-rose", "name": "Роза", "value": 0.25, "image": "classic-rose.png", "weight": 1200, "rarity": 3},
+            {"id": "start-rocket", "name": "Ракета", "value": 0.50, "image": "classic-rocket.png", "weight": 2000, "rarity": 4},
+            {"id": "start-champagne", "name": "Шампанское", "value": 0.50, "image": "classic-champagne.png", "weight": 2000, "rarity": 5},
+            {"id": "start-diamond", "name": "Алмаз", "value": 1.00, "image": "classic-diamond.png", "weight": 1500, "rarity": 6},
+            {"id": "vicecream", "name": "Vice Cream", "value": 4.69, "image": "vicecream.png", "weight": 299, "rarity": 7},
+            {"id": "bunnymuffin", "name": "Bunny Muffin", "value": 9.59, "image": "bunnymuffin.png", "weight": 90, "rarity": 8},
+        ],
+    },
     {
         "id": "surprise",
         "title": "Сюрприз",
@@ -77,6 +95,57 @@ CASES: list[dict] = [
         ],
     },
     {
+        "id": "newyear",
+        "title": "Новогодний",
+        "price": 12,
+        "box": "gold",
+        "prizes": [
+            {"id": "candycane", "name": "Candy Cane", "value": 4.84, "image": "candycane.png", "weight": 1180, "rarity": 1},
+            {"id": "xmasstocking", "name": "Xmas Stocking", "value": 4.85, "image": "xmasstocking.png", "weight": 1150, "rarity": 2},
+            {"id": "holidaydrink", "name": "Holiday Drink", "value": 5.14, "image": "holidaydrink.png", "weight": 800, "rarity": 3},
+            {"id": "freshsocks", "name": "Fresh Socks", "value": 5.19, "image": "freshsocks.png", "weight": 800, "rarity": 4},
+            {"id": "spicedwine", "name": "Spiced Wine", "value": 5.55, "image": "spicedwine.png", "weight": 750, "rarity": 5},
+            {"id": "gingercookie", "name": "Ginger Cookie", "value": 5.60, "image": "gingercookie.png", "weight": 750, "rarity": 6},
+            {"id": "bdaycandle", "name": "B-Day Candle", "value": 5.61, "image": "bdaycandle.png", "weight": 700, "rarity": 7},
+            {"id": "winterwreath", "name": "Winter Wreath", "value": 5.64, "image": "winterwreath.png", "weight": 700, "rarity": 8},
+            {"id": "partysparkler", "name": "Party Sparkler", "value": 5.70, "image": "partysparkler.png", "weight": 700, "rarity": 9},
+            {"id": "deskcalendar", "name": "Desk Calendar", "value": 6.02, "image": "deskcalendar.png", "weight": 500, "rarity": 10},
+            {"id": "bowtie", "name": "Bow Tie", "value": 6.30, "image": "bowtie.png", "weight": 400, "rarity": 11},
+            {"id": "snowglobe", "name": "Snow Globe", "value": 8.10, "image": "snowglobe.png", "weight": 300, "rarity": 12},
+            {"id": "santahat", "name": "Santa Hat", "value": 8.40, "image": "santahat.png", "weight": 250, "rarity": 13},
+            {"id": "joyfulbundle", "name": "Joyful Bundle", "value": 9.23, "image": "joyfulbundle.png", "weight": 150, "rarity": 14},
+            {"id": "snowmittens", "name": "Snow Mittens", "value": 9.49, "image": "snowmittens.png", "weight": 150, "rarity": 15},
+            {"id": "sleighbell", "name": "Sleigh Bell", "value": 10.50, "image": "sleighbell.png", "weight": 100, "rarity": 16},
+            {"id": "hangingstar", "name": "Hanging Star", "value": 10.80, "image": "hangingstar.png", "weight": 50, "rarity": 17},
+            {"id": "jinglebells", "name": "Jingle Bells", "value": 10.90, "image": "jinglebells.png", "weight": 50, "rarity": 18},
+            {"id": "voodoodoll", "name": "Voodoo Doll", "value": 42.80, "image": "voodoodoll.png", "weight": 180, "rarity": 19},
+            {"id": "nekohelmet", "name": "Neko Helmet", "value": 43.20, "image": "nekohelmet.png", "weight": 150, "rarity": 20},
+            {"id": "bondedring", "name": "Bonded Ring", "value": 47.70, "image": "bondedring.png", "weight": 190, "rarity": 21},
+        ],
+    },
+    {
+        "id": "memes",
+        "title": "Мемы",
+        "price": 15,
+        "box": "ember",
+        "prizes": [
+            {"id": "jollychimp", "name": "Jolly Chimp", "value": 8.86, "image": "jollychimp.png", "weight": 5000, "rarity": 1},
+            {"id": "evileye", "name": "Evil Eye", "value": 9.31, "image": "evileye.png", "weight": 2000, "rarity": 2},
+            {"id": "bunnymuffin", "name": "Bunny Muffin", "value": 9.59, "image": "bunnymuffin.png", "weight": 1200, "rarity": 3},
+            {"id": "jellybunny", "name": "Jelly Bunny", "value": 10.00, "image": "jellybunny.png", "weight": 700, "rarity": 4},
+            {"id": "mythmask", "name": "Myth Mask", "value": 10.90, "image": "mythmask.png", "weight": 400, "rarity": 5},
+            {"id": "madpumpkin", "name": "Mad Pumpkin", "value": 12.90, "image": "madpumpkin.png", "weight": 250, "rarity": 6},
+            {"id": "skullflower", "name": "Skull Flower", "value": 13.20, "image": "skullflower.png", "weight": 110, "rarity": 7},
+            {"id": "flyingbroom", "name": "Flying Broom", "value": 13.70, "image": "flyingbroom.png", "weight": 100, "rarity": 8},
+            {"id": "snoopcigar", "name": "Snoop Cigar", "value": 17.30, "image": "snoopcigar.png", "weight": 100, "rarity": 9},
+            {"id": "ufcstrike", "name": "UFC Strike", "value": 19.30, "image": "ufcstrike.png", "weight": 60, "rarity": 10},
+            {"id": "khabibspapakha", "name": "Khabib's Papakha", "value": 30.00, "image": "khabibspapakha.png", "weight": 40, "rarity": 11},
+            {"id": "voodoodoll", "name": "Voodoo Doll", "value": 42.80, "image": "voodoodoll.png", "weight": 20, "rarity": 12},
+            {"id": "nekohelmet", "name": "Neko Helmet", "value": 43.20, "image": "nekohelmet.png", "weight": 10, "rarity": 13},
+            {"id": "bondedring", "name": "Bonded Ring", "value": 47.70, "image": "bondedring.png", "weight": 10, "rarity": 14},
+        ],
+    },
+    {
         "id": "collect",
         "title": "Коллекционный",
         "price": 33,
@@ -121,6 +190,31 @@ CASES: list[dict] = [
         ],
     },
     {
+        "id": "steel",
+        "title": "Стальной",
+        "price": 90,
+        "box": "steel",
+        "prizes": [
+            {"id": "sharptongue", "name": "Sharp Tongue", "value": 51.4, "image": "sharptongue.png", "weight": 4597, "rarity": 1},
+            {"id": "kissedfrog", "name": "Kissed Frog", "value": 55.6, "image": "kissedfrog.png", "weight": 2700, "rarity": 2},
+            {"id": "swisswatch", "name": "Swiss Watch", "value": 65.6, "image": "swisswatch.png", "weight": 1080, "rarity": 3},
+            {"id": "magicpotion", "name": "Magic Potion", "value": 67.4, "image": "magicpotion.png", "weight": 540, "rarity": 4},
+            {"id": "gemsignet", "name": "Gem Signet", "value": 72.4, "image": "gemsignet.png", "weight": 338, "rarity": 5},
+            {"id": "minioscar", "name": "Mini Oscar", "value": 75.0, "image": "minioscar.png", "weight": 203, "rarity": 6},
+            {"id": "lowrider", "name": "Low Rider", "value": 79.5, "image": "lowrider.png", "weight": 135, "rarity": 7},
+            {"id": "artisanbrick", "name": "Artisan Brick", "value": 80.5, "image": "artisanbrick.png", "weight": 108, "rarity": 8},
+            {"id": "iongem", "name": "Ion Gem", "value": 81.9, "image": "iongem.png", "weight": 81, "rarity": 9},
+            {"id": "perfumebottle", "name": "Perfume Bottle", "value": 90.8, "image": "perfumebottle.png", "weight": 81, "rarity": 10},
+            {"id": "westsidesign", "name": "Westside Sign", "value": 126.4, "image": "westsidesign.png", "weight": 54, "rarity": 11},
+            {"id": "mightyarm", "name": "Mighty Arm", "value": 128.5, "image": "mightyarm.png", "weight": 34, "rarity": 12},
+            {"id": "nailbracelet", "name": "Nail Bracelet", "value": 140.7, "image": "nailbracelet.png", "weight": 20, "rarity": 13},
+            {"id": "astralshard", "name": "Astral Shard", "value": 142.8, "image": "astralshard.png", "weight": 11, "rarity": 14},
+            {"id": "lootbag", "name": "Loot Bag", "value": 143.5, "image": "lootbag.png", "weight": 7, "rarity": 15},
+            {"id": "durovsglasses", "name": "Durov's Glasses", "value": 148.6, "image": "durovsglasses.png", "weight": 6, "rarity": 16},
+            {"id": "heroichelmet", "name": "Heroic Helmet", "value": 186.9, "image": "heroichelmet.png", "weight": 5, "rarity": 17},
+        ],
+    },
+    {
         "id": "exclusive",
         "title": "Эксклюзив",
         "price": 140,
@@ -142,6 +236,22 @@ CASES: list[dict] = [
             {"id": "astralshard", "name": "Astral Shard", "value": 142.8, "image": "astralshard.png", "weight": 534, "rarity": 14},
             {"id": "lootbag", "name": "Loot Bag", "value": 143.5, "image": "lootbag.png", "weight": 533, "rarity": 15},
             {"id": "durovsglasses", "name": "Durov's Glasses", "value": 148.6, "image": "durovsglasses.png", "weight": 527, "rarity": 16},
+        ],
+    },
+    {
+        "id": "space",
+        "title": "Космос",
+        "price": 250,
+        "box": "plum",
+        "prizes": [
+            {"id": "astralshard", "name": "Astral Shard", "value": 142.8, "image": "astralshard.png", "weight": 4500, "rarity": 1},
+            {"id": "lootbag", "name": "Loot Bag", "value": 143.5, "image": "lootbag.png", "weight": 2000, "rarity": 2},
+            {"id": "durovsglasses", "name": "Durov's Glasses", "value": 148.6, "image": "durovsglasses.png", "weight": 1500, "rarity": 3},
+            {"id": "heroichelmet", "name": "Heroic Helmet", "value": 186.9, "image": "heroichelmet.png", "weight": 1200, "rarity": 4},
+            {"id": "preciouspeach", "name": "Precious Peach", "value": 275.4, "image": "preciouspeach.png", "weight": 400, "rarity": 5},
+            {"id": "scaredcat", "name": "Scared Cat", "value": 289.7, "image": "scaredcat.png", "weight": 250, "rarity": 6},
+            {"id": "durovscap", "name": "Durov's Cap", "value": 428.4, "image": "durovscap.png", "weight": 100, "rarity": 7},
+            {"id": "resistancedog", "name": "Resistance Dog", "value": 524.3, "image": "resistancedog.png", "weight": 50, "rarity": 8},
         ],
     },
     {

@@ -14,6 +14,7 @@ export const PALETTES: Record<string, BoxPalette> = {
   moss: { body: ["#3FBF8A", "#14674A"], lid: ["#63D8A5", "#1F8A63"], ribbon: ["#FFE7B0", "#F2B84B"], glow: "#3FBF8A" },
   plum: { body: ["#9A6BFF", "#4A2CA8"], lid: ["#B891FF", "#6240C9"], ribbon: ["#FFD87A", "#D79A2B"], glow: "#9A6BFF" },
   ember: { body: ["#FF9A4D", "#B8431B"], lid: ["#FFB77A", "#D95A25"], ribbon: ["#FFF3D6", "#F2D9A0"], glow: "#FF8A3D" },
+  steel: { body: ["#9AAEC4", "#3D4A5C"], lid: ["#C0D0E0", "#5A6B80"], ribbon: ["#F2F6FA", "#A9B8C8"], glow: "#9FB3C8" },
 };
 
 /** Упакованная коробка с бантом. Иллюстрация целиком на SVG, без картинок. */
