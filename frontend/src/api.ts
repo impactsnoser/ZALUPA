@@ -190,8 +190,46 @@ export interface AdminSettings {
   global_return_factor: number;
 }
 
+export interface CraftTier {
+  multiplier: number;
+  chance: number;
+}
+
+export interface CraftSettings {
+  min_items: number;
+  max_items: number;
+  min_multiplier: number;
+  max_multiplier: number;
+  tiers: CraftTier[];
+}
+
 export interface GlobalGameSettings {
   global_return_factor: number;
+  craft?: CraftSettings;
+}
+
+export interface CraftPrize {
+  inventory_id: number;
+  name: string;
+  price_stars: number;
+  price_ton: number;
+  image_url: string | null;
+  emoji: string | null;
+  is_nft: boolean;
+}
+
+export interface CraftResult {
+  consumed_count: number;
+  total_stars: number;
+  total_ton: number;
+  min_stars: number;
+  min_ton: number;
+  max_stars: number;
+  max_ton: number;
+  multiplier: number;
+  better: boolean;
+  same: boolean;
+  result: CraftPrize;
 }
 
 export interface ServerMinesGame {
@@ -398,6 +436,11 @@ export async function request<T>(
 
 export const api = {
   getGameSettings: () => request<GlobalGameSettings>("/api/game-settings"),
+  craft: (telegramId: number, inventoryIds: number[]) =>
+    request<CraftResult>("/api/craft", {
+      method: "POST",
+      body: JSON.stringify({ telegram_id: telegramId, inventory_ids: inventoryIds }),
+    }),
   getUser: (telegramId: number) => request<UserProfile>(`/api/user/${telegramId}`),
   getBattleCases: () => request<BattleCase[]>("/api/battles/cases"),
   getBattleLobby: (telegramId: number) => request<{ rooms: { battle_id: string; username: string; case: BattleCase; bet_stars: number; bet_ton: number; expires_at: number }[] }>(`/api/battles/lobby?telegram_id=${telegramId}`),

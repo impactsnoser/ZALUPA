@@ -13,6 +13,14 @@ from sqlalchemy.orm import selectinload
 from urllib.parse import parse_qs
 
 from config import SELL_COEF, STARS_PER_TON, WELCOME_STARS
+from craft_data import (
+    CRAFT_MAX_ITEMS,
+    CRAFT_MAX_MULTIPLIER,
+    CRAFT_MIN_ITEMS,
+    CRAFT_MIN_MULTIPLIER,
+    CRAFT_TIERS,
+    CRAFT_WEIGHT_TOTAL,
+)
 from game_settings import get_global_return_factor
 from deploy_services import router as deploy_router
 from database import (
@@ -73,6 +81,13 @@ class UpgradeRequest(BaseModel):
 class RegisterRequest(BaseModel):
     telegram_id: int
     username: str | None = None
+
+
+class CraftRequest(BaseModel):
+    telegram_id: int
+    inventory_ids: list[int] = Field(
+        min_length=CRAFT_MIN_ITEMS, max_length=CRAFT_MAX_ITEMS
+    )
 
 
 class StarterRequest(BaseModel):
@@ -583,6 +598,118 @@ async def upgrade(
             "image_url": target.image_url,
             "is_nft": bool(target.is_nft),
         } if is_win else None,
+    }
+
+
+@app.post("/api/craft")
+async def craft_inventory(
+    req: CraftRequest,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Переплавить 3–10 предметов в один новый предмет.
+
+    Стоимость результата = сумма выбранных предметов × случайный множитель
+    из craft_data.CRAFT_TIERS. Может получиться как дороже, так и дешевле
+    исходной суммы. Клиент не влияет на бросок: всё считается здесь.
+    """
+    verify_telegram_id(req.telegram_id, init_data)
+
+    if len(set(req.inventory_ids)) != len(req.inventory_ids):
+        raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
+
+    async with session.begin():
+        # Блокировка пользователя сериализует параллельные крафты.
+        user = await session.scalar(
+            select(User)
+            .where(User.telegram_id == req.telegram_id)
+            .with_for_update()
+        )
+        if user is None:
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+        items = list(await session.scalars(
+            select(InventoryItem)
+            .options(selectinload(InventoryItem.gift))
+            .where(
+                InventoryItem.id.in_(req.inventory_ids),
+                InventoryItem.user_id == user.id,
+            )
+            .order_by(InventoryItem.id)
+            .with_for_update()
+        ))
+        if len(items) != len(req.inventory_ids):
+            raise HTTPException(
+                status_code=404,
+                detail="Один или несколько предметов не найдены в инвентаре",
+            )
+
+        total_stars = 0
+        for item in items:
+            value = (
+                item.gift.price_stars
+                if item.gift is not None
+                else (item.prize_value_stars or 0)
+            )
+            if value <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Один из выбранных предметов нельзя скрафтить",
+                )
+            total_stars += value
+
+        # Взвешенный выбор множителя. Веса в сумме дают CRAFT_WEIGHT_TOTAL.
+        roll = secrets.randbelow(CRAFT_WEIGHT_TOTAL)
+        accumulated = 0
+        multiplier, _, result_name, result_emoji = CRAFT_TIERS[-1]
+        for tier_multiplier, weight, name, emoji in CRAFT_TIERS:
+            accumulated += weight
+            if roll < accumulated:
+                multiplier, result_name, result_emoji = tier_multiplier, name, emoji
+                break
+
+        result_stars = max(1, int(round(total_stars * multiplier)))
+        min_stars = max(1, int(round(total_stars * CRAFT_MIN_MULTIPLIER)))
+        max_stars = max(1, int(round(total_stars * CRAFT_MAX_MULTIPLIER)))
+
+        # Исходные предметы сгорают, вместо них появляется результат.
+        await session.execute(
+            delete(InventoryItem).where(
+                InventoryItem.id.in_(req.inventory_ids),
+                InventoryItem.user_id == user.id,
+            )
+        )
+        result_item = InventoryItem(
+            user_id=user.id,
+            prize_name=result_name,
+            prize_value_stars=result_stars,
+            prize_image_url=None,
+            prize_emoji=result_emoji,
+        )
+        session.add(result_item)
+        await session.flush()
+        result_id = result_item.id
+
+    return {
+        "consumed_count": len(items),
+        "total_stars": total_stars,
+        "total_ton": stars_to_ton(total_stars),
+        "min_stars": min_stars,
+        "min_ton": stars_to_ton(min_stars),
+        "max_stars": max_stars,
+        "max_ton": stars_to_ton(max_stars),
+        "multiplier": multiplier,
+        "better": result_stars > total_stars,
+        "same": result_stars == total_stars,
+        "result": {
+            "inventory_id": result_id,
+            "name": result_name,
+            "price_stars": result_stars,
+            "price_ton": stars_to_ton(result_stars),
+            "image_url": None,
+            "emoji": result_emoji,
+            "is_nft": False,
+        },
     }
 
 

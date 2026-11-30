@@ -12,6 +12,7 @@ import DepositModal from "./modals/DepositModal";
 import AdminModal from "./modals/AdminModal";
 import InfoModal, { type Transaction } from "./modals/InfoModal";
 import UpgradeGame from "./games/UpgradeGame";
+import CraftGame from "./games/CraftGame";
 import RocketGame from "./games/RocketGame";
 import MinesGame from "./games/MinesGame";
 import SnowfallGame from "./games/SnowfallGame";
@@ -276,6 +277,13 @@ export default function App() {
           </header>
           <div className="play-body">
             {game === "Апгрейд" && <UpgradeGame />}
+            {game === "Крафт" && (
+              <CraftGame
+                telegramId={getTelegramId()}
+                starsPerTon={starsPerTon}
+                onChanged={refreshWallet}
+              />
+            )}
             {game === "Ракетка" && <RocketGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
             {game === "Мины" && <MinesGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
             {game === "Ледяная шахта" && (

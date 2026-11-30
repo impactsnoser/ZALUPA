@@ -20,6 +20,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import MAX_LUCK, SELL_COEF, STARS_PER_TON
+from craft_data import (
+    CRAFT_MAX_ITEMS,
+    CRAFT_MAX_MULTIPLIER,
+    CRAFT_MIN_ITEMS,
+    CRAFT_MIN_MULTIPLIER,
+    CRAFT_TIERS,
+    CRAFT_WEIGHT_TOTAL,
+)
 from game_settings import get_global_return_factor
 from database import (
     AppSetting,
@@ -44,7 +52,22 @@ TOTAL_WEIGHT = 10_000
 @router.get("/game-settings")
 async def public_game_settings(session: AsyncSession = Depends(get_session)):
     """Expose active payout policy so players can see the configured factor."""
-    return {"global_return_factor": await get_global_return_factor(session)}
+    return {
+        "global_return_factor": await get_global_return_factor(session),
+        "craft": {
+            "min_items": CRAFT_MIN_ITEMS,
+            "max_items": CRAFT_MAX_ITEMS,
+            "min_multiplier": CRAFT_MIN_MULTIPLIER,
+            "max_multiplier": CRAFT_MAX_MULTIPLIER,
+            "tiers": [
+                {
+                    "multiplier": multiplier,
+                    "chance": weight / CRAFT_WEIGHT_TOTAL,
+                }
+                for multiplier, weight, _name, _emoji in CRAFT_TIERS
+            ],
+        },
+    }
 MINES_CELLS = 25
 MINES_RTP = 0.95
 ROCKET_RTP = 0.95
