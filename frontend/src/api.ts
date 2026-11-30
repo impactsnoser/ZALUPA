@@ -210,23 +210,29 @@ export interface GlobalGameSettings {
 
 export interface CraftPrize {
   inventory_id: number;
+  id: string;
   name: string;
   price_stars: number;
   price_ton: number;
   image_url: string | null;
-  emoji: string | null;
+  emoji?: string | null;
   is_nft: boolean;
 }
 
-export interface CraftResult {
-  consumed_count: number;
+export interface CraftQuote {
   total_stars: number;
   total_ton: number;
   min_stars: number;
   min_ton: number;
   max_stars: number;
   max_ton: number;
+  outcomes: number;
+}
+
+export interface CraftResult extends CraftQuote {
+  consumed_count: number;
   multiplier: number;
+  chance: number;
   better: boolean;
   same: boolean;
   result: CraftPrize;
@@ -436,6 +442,11 @@ export async function request<T>(
 
 export const api = {
   getGameSettings: () => request<GlobalGameSettings>("/api/game-settings"),
+  craftQuote: (telegramId: number, inventoryIds: number[]) =>
+    request<CraftQuote>("/api/craft/quote", {
+      method: "POST",
+      body: JSON.stringify({ telegram_id: telegramId, inventory_ids: inventoryIds }),
+    }),
   craft: (telegramId: number, inventoryIds: number[]) =>
     request<CraftResult>("/api/craft", {
       method: "POST",

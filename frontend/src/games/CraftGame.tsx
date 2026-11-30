@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CraftResult, type CraftSettings, type InventoryItem } from "../api";
+import {
+  api,
+  type CraftQuote,
+  type CraftResult,
+  type CraftSettings,
+  type InventoryItem,
+} from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { tg } from "../telegram";
@@ -8,7 +14,7 @@ const FALLBACK_CRAFT: CraftSettings = {
   min_items: 3,
   max_items: 10,
   min_multiplier: 0.2,
-  max_multiplier: 2,
+  max_multiplier: 4,
   tiers: [],
 };
 
@@ -20,10 +26,23 @@ function itemsWord(count: number): string {
   return "предметов";
 }
 
-function Artwork({ item, className }: { item: InventoryItem; className: string }) {
-  const [fallback, setFallback] = useState(!item.image_url);
+function artSource(imageUrl: string | null, name: string): string | null {
+  if (imageUrl) return imageUrl;
+  return giftArtworkPath(name);
+}
+
+function GiftArt({
+  imageUrl,
+  name,
+  className,
+}: {
+  imageUrl: string | null;
+  name: string;
+  className: string;
+}) {
+  const [fallback, setFallback] = useState(!imageUrl);
   const [missing, setMissing] = useState(false);
-  const src = fallback ? giftArtworkPath(item.name) : item.image_url;
+  const src = fallback ? artSource(null, name) : imageUrl;
   if (src && !missing) {
     return (
       <img
@@ -35,7 +54,7 @@ function Artwork({ item, className }: { item: InventoryItem; className: string }
       />
     );
   }
-  return <span className={className}>{item.emoji ?? "🎁"}</span>;
+  return <span className={className}>🎁</span>;
 }
 
 export default function CraftGame({
@@ -55,6 +74,9 @@ export default function CraftGame({
   const [loadError, setLoadError] = useState("");
   const [phase, setPhase] = useState<"idle" | "crafting" | "done">("idle");
   const [result, setResult] = useState<CraftResult | null>(null);
+  const [quote, setQuote] = useState<CraftQuote | null>(null);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
   const [error, setError] = useState("");
   const loadedRef = useRef(false);
 
@@ -85,20 +107,47 @@ export default function CraftGame({
       .catch(() => setSettings(FALLBACK_CRAFT));
   }, []);
 
+  const minItems = settings.min_items;
+  const maxItems = settings.max_items;
+
   const selectedItems = useMemo(
     () => items.filter((item) => selected.includes(item.inventory_id)),
     [items, selected],
   );
-
   const totalStars = selectedItems.reduce((sum, item) => sum + item.price_stars, 0);
   const totalTon = starsPerTon > 0 ? totalStars / starsPerTon : totalStars / 100;
-  const minTon = totalTon * settings.min_multiplier;
-  const maxTon = totalTon * settings.max_multiplier;
 
-  const maxItems = settings.max_items;
-  const minItems = settings.min_items;
   const canCraft =
-    phase !== "crafting" && selected.length >= minItems && selected.length <= maxItems;
+    phase !== "crafting" && selected.length >= minItems && selected.length <= maxItems && !quoteError;
+
+  // Диапазон выпадения считает сервер — он же выбирает подарки.
+  useEffect(() => {
+    if (selected.length < minItems || selected.length > maxItems) {
+      setQuote(null);
+      setQuoteError("");
+      return;
+    }
+    let cancelled = false;
+    setQuoteBusy(true);
+    setQuoteError("");
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await api.craftQuote(telegramId, selected);
+        if (!cancelled) setQuote(next);
+      } catch (err) {
+        if (!cancelled) {
+          setQuote(null);
+          setQuoteError(err instanceof Error ? err.message : "Не удалось посчитать диапазон");
+        }
+      } finally {
+        if (!cancelled) setQuoteBusy(false);
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [selected, telegramId, minItems, maxItems]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("ru-RU");
@@ -126,13 +175,13 @@ export default function CraftGame({
       // Небольшая пауза, чтобы «варение» было видным.
       await new Promise((resolve) => window.setTimeout(resolve, 900));
       setResult(res);
+      setQuote(null);
       setPhase("done");
       setSelected([]);
       setItems((current) => current.filter((item) => !selected.includes(item.inventory_id)));
-      const better = res.better;
-      tg?.HapticFeedback?.notificationOccurred(better ? "success" : "error");
-      await load();
+      void load();
       onChanged();
+      tg?.HapticFeedback?.notificationOccurred(res.better ? "success" : "error");
     } catch (err) {
       setPhase("idle");
       setError(err instanceof Error ? err.message : "Не удалось скрафтить");
@@ -159,7 +208,17 @@ export default function CraftGame({
       ? `Выбери от ${minItems} до ${maxItems} ${itemsWord(minItems)}`
       : selected.length < minItems
         ? `Добавь ещё ${minItems - selected.length} ${itemsWord(minItems - selected.length)}`
-        : "Готово — жми «Скрафтить»";
+        : quoteBusy
+          ? "Считаем диапазон…"
+          : quote
+            ? `Исходов: ${quote.outcomes} · ${quote.outcomes > 1 ? "может быть лучше или хуже" : "результат фиксирован"}`
+            : "Готово — жми «Скрафтить»";
+
+  const rangeText = quote
+    ? `от ${fmt(quote.min_ton)} до ${fmt(quote.max_ton)} TON`
+    : quoteError
+      ? quoteError
+      : "—";
 
   return (
     <div className="craft">
@@ -179,14 +238,12 @@ export default function CraftGame({
       <div className="craft-range">
         <div className="craft-range-row">
           <span>Может выпасть</span>
-          <b>
-            {selected.length > 0 ? `от ${fmt(minTon)} до ${fmt(maxTon)} TON` : "—"}
-          </b>
+          <b className={quoteError ? "bad" : ""}>{rangeText}</b>
         </div>
         <div className="craft-range-bar" aria-hidden="true">
-          <i className="craft-range-low" style={{ width: "10%" }} />
-          <i className="craft-range-mid" style={{ width: "80%" }} />
-          <i className="craft-range-high" style={{ width: "10%" }} />
+          <i className="craft-range-low" style={{ width: "64%" }} />
+          <i className="craft-range-mid" style={{ width: "32%" }} />
+          <i className="craft-range-high" style={{ width: "4%" }} />
         </div>
         <small className="muted">{hint}</small>
       </div>
@@ -202,13 +259,18 @@ export default function CraftGame({
           <small className="craft-result-tag">
             {result.better ? "ЛУЧШЕ" : result.same ? "РАВНО" : "ХУЖЕ"}
           </small>
-          <span className="craft-result-art">{result.result.emoji ?? "🎁"}</span>
+          <GiftArt
+            className="craft-result-art"
+            imageUrl={result.result.image_url}
+            name={result.result.name}
+          />
           <b>{result.result.name}</b>
           <em>
             {fmt(result.result.price_ton)} TON · ×{String(result.multiplier).replace(".", ",")}
           </em>
           <small className="muted">
-            Было {fmt(result.total_ton)} TON — стало {fmt(result.result.price_ton)} TON
+            Было {fmt(result.total_ton)} TON — стало {fmt(result.result.price_ton)} TON · шанс{" "}
+            {fmt(result.chance * 100)}%
           </small>
           <button className="btn primary wide craft-again" onClick={() => setResult(null)}>
             Скрафтить ещё
@@ -242,15 +304,19 @@ export default function CraftGame({
             <div className="craft-grid">
               {visible.map((item) => {
                 const isSelected = selected.includes(item.inventory_id);
-                const disabled = !isSelected && selected.length >= maxItems;
+                const disabled = !isSelected && (selected.length >= maxItems || phase === "crafting");
                 return (
                   <button
                     key={item.inventory_id}
                     className={`craft-item${isSelected ? " selected" : ""}`}
                     onClick={() => toggle(item.inventory_id)}
-                    disabled={disabled || phase === "crafting"}
+                    disabled={disabled}
                   >
-                    <Artwork item={item} className="craft-item-art" />
+                    <GiftArt
+                      className="craft-item-art"
+                      imageUrl={item.image_url}
+                      name={item.name}
+                    />
                     <b className="craft-item-name">{item.name}</b>
                     <em className="craft-item-val">
                       {fmt(starsPerTon > 0 ? item.price_stars / starsPerTon : item.price_stars / 100)} TON
@@ -265,7 +331,15 @@ export default function CraftGame({
       )}
 
       {selected.length > 0 && (
-        <button className="link-btn craft-clear" onClick={() => { setSelected([]); setResult(null); }}>
+        <button
+          className="link-btn craft-clear"
+          onClick={() => {
+            setSelected([]);
+            setResult(null);
+            setQuote(null);
+            setQuoteError("");
+          }}
+        >
           Снять выделение
         </button>
       )}

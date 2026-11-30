@@ -18,9 +18,10 @@ from craft_data import (
     CRAFT_MAX_MULTIPLIER,
     CRAFT_MIN_ITEMS,
     CRAFT_MIN_MULTIPLIER,
-    CRAFT_TIERS,
+    CRAFT_MULTIPLIERS,
     CRAFT_WEIGHT_TOTAL,
 )
+from craft_pool import craft_outcomes, pick_craft_outcome
 from game_settings import get_global_return_factor
 from deploy_services import router as deploy_router
 from database import (
@@ -601,17 +602,97 @@ async def upgrade(
     }
 
 
+def _craft_item_value(item: InventoryItem) -> int:
+    """Цена предмета в звёздах: подарок из каталога или приз из кейса."""
+    return (
+        item.gift.price_stars
+        if item.gift is not None
+        else (item.prize_value_stars or 0)
+    )
+
+
+async def _craft_items(
+    session: AsyncSession, user: User, inventory_ids: list[int]
+) -> list[InventoryItem]:
+    """Проверяет принадлежность предметов и возвращает их список."""
+    items = list(await session.scalars(
+        select(InventoryItem)
+        .options(selectinload(InventoryItem.gift))
+        .where(
+            InventoryItem.id.in_(inventory_ids),
+            InventoryItem.user_id == user.id,
+        )
+        .order_by(InventoryItem.id)
+        .with_for_update()
+    ))
+    if len(items) != len(inventory_ids):
+        raise HTTPException(
+            status_code=404,
+            detail="Один или несколько предметов не найдены в инвентаре",
+        )
+    if any(_craft_item_value(item) <= 0 for item in items):
+        raise HTTPException(400, "Один из выбранных предметов нельзя скрафтить")
+    return items
+
+
+def _craft_gift(gift: dict, value_stars: int) -> dict:
+    return {
+        "id": gift["id"],
+        "name": gift["name"],
+        "price_stars": value_stars,
+        "price_ton": stars_to_ton(value_stars),
+        "image_url": gift["image_url"],
+        "is_nft": False,
+    }
+
+
+@app.post("/api/craft/quote")
+async def craft_quote(
+    req: CraftRequest,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Диапазон выпадения для набора предметов, без изменений в базе."""
+    verify_telegram_id(req.telegram_id, init_data)
+
+    if len(set(req.inventory_ids)) != len(req.inventory_ids):
+        raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
+
+    user = await _user_by_telegram_id(session, req.telegram_id)
+    items = await _craft_items(session, user, req.inventory_ids)
+    total_stars = sum(_craft_item_value(item) for item in items)
+    outcomes = craft_outcomes(total_stars)
+
+    min_stars = max(1, int(round(outcomes[0][0]["ton"] * STARS_PER_TON)))
+    max_stars = max(1, int(round(outcomes[-1][0]["ton"] * STARS_PER_TON)))
+    if max_stars <= total_stars:
+        raise HTTPException(
+            status_code=400,
+            detail="Сумма слишком большая: максимум каталога не больше ставки",
+        )
+
+    return {
+        "total_stars": total_stars,
+        "total_ton": stars_to_ton(total_stars),
+        "min_stars": min_stars,
+        "min_ton": stars_to_ton(min_stars),
+        "max_stars": max_stars,
+        "max_ton": stars_to_ton(max_stars),
+        "outcomes": len(outcomes),
+    }
+
+
 @app.post("/api/craft")
 async def craft_inventory(
     req: CraftRequest,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
 ):
-    """Переплавить 3–10 предметов в один новый предмет.
+    """Переплавить 3–10 предметов в один подарок из каталога.
 
-    Стоимость результата = сумма выбранных предметов × случайный множитель
-    из craft_data.CRAFT_TIERS. Может получиться как дороже, так и дешевле
-    исходной суммы. Клиент не влияет на бросок: всё считается здесь.
+    Сумма предметов умножается на случайный множитель (0,2×–4×), а итог
+    выдаётся ближайшим по цене реальным подарком. Может выпасть как дороже
+    ставки, так и дешевле. Всё считается на сервере.
     """
     verify_telegram_id(req.telegram_id, init_data)
 
@@ -620,75 +701,48 @@ async def craft_inventory(
 
     async with session.begin():
         # Блокировка пользователя сериализует параллельные крафты.
-        user = await session.scalar(
-            select(User)
-            .where(User.telegram_id == req.telegram_id)
-            .with_for_update()
-        )
-        if user is None:
-            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
 
-        items = list(await session.scalars(
-            select(InventoryItem)
-            .options(selectinload(InventoryItem.gift))
-            .where(
-                InventoryItem.id.in_(req.inventory_ids),
-                InventoryItem.user_id == user.id,
-            )
-            .order_by(InventoryItem.id)
-            .with_for_update()
-        ))
-        if len(items) != len(req.inventory_ids):
+        items = await _craft_items(session, user, req.inventory_ids)
+        total_stars = sum(_craft_item_value(item) for item in items)
+
+        outcomes = craft_outcomes(total_stars)
+        if max(round(gift["ton"] * STARS_PER_TON) for gift, _w in outcomes) <= total_stars:
             raise HTTPException(
-                status_code=404,
-                detail="Один или несколько предметов не найдены в инвентаре",
+                status_code=400,
+                detail="Сумма слишком большая: максимум каталога не больше ставки",
             )
 
-        total_stars = 0
-        for item in items:
-            value = (
-                item.gift.price_stars
-                if item.gift is not None
-                else (item.prize_value_stars or 0)
-            )
-            if value <= 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Один из выбранных предметов нельзя скрафтить",
-                )
-            total_stars += value
+        gift, chance = pick_craft_outcome(outcomes)
+        result_stars = max(1, int(round(gift["ton"] * STARS_PER_TON)))
 
-        # Взвешенный выбор множителя. Веса в сумме дают CRAFT_WEIGHT_TOTAL.
-        roll = secrets.randbelow(CRAFT_WEIGHT_TOTAL)
-        accumulated = 0
-        multiplier, _, result_name, result_emoji = CRAFT_TIERS[-1]
-        for tier_multiplier, weight, name, emoji in CRAFT_TIERS:
-            accumulated += weight
-            if roll < accumulated:
-                multiplier, result_name, result_emoji = tier_multiplier, name, emoji
-                break
-
-        result_stars = max(1, int(round(total_stars * multiplier)))
-        min_stars = max(1, int(round(total_stars * CRAFT_MIN_MULTIPLIER)))
-        max_stars = max(1, int(round(total_stars * CRAFT_MAX_MULTIPLIER)))
-
-        # Исходные предметы сгорают, вместо них появляется результат.
+        # Исходные предметы сгорают, вместо них появляется подарок.
         await session.execute(
             delete(InventoryItem).where(
                 InventoryItem.id.in_(req.inventory_ids),
                 InventoryItem.user_id == user.id,
             )
         )
-        result_item = InventoryItem(
-            user_id=user.id,
-            prize_name=result_name,
-            prize_value_stars=result_stars,
-            prize_image_url=None,
-            prize_emoji=result_emoji,
+        # Если подарок есть в каталоге — кладём именно его, чтобы его можно
+        # было улучшить. Иначе (классика кейсов) — приз с той же ценой.
+        catalog_gift = await session.scalar(
+            select(Gift).where(Gift.name == gift["name"])
         )
+        if catalog_gift is not None and catalog_gift.price_stars == result_stars:
+            result_item = InventoryItem(user_id=user.id, gift_id=catalog_gift.id)
+        else:
+            result_item = InventoryItem(
+                user_id=user.id,
+                prize_name=gift["name"],
+                prize_value_stars=result_stars,
+                prize_image_url=gift["image_url"],
+            )
         session.add(result_item)
         await session.flush()
         result_id = result_item.id
+
+    min_stars = max(1, int(round(outcomes[0][0]["ton"] * STARS_PER_TON)))
+    max_stars = max(1, int(round(outcomes[-1][0]["ton"] * STARS_PER_TON)))
 
     return {
         "consumed_count": len(items),
@@ -698,17 +752,14 @@ async def craft_inventory(
         "min_ton": stars_to_ton(min_stars),
         "max_stars": max_stars,
         "max_ton": stars_to_ton(max_stars),
-        "multiplier": multiplier,
+        "multiplier": round(result_stars / total_stars, 4),
+        "chance": chance,
         "better": result_stars > total_stars,
         "same": result_stars == total_stars,
         "result": {
             "inventory_id": result_id,
-            "name": result_name,
-            "price_stars": result_stars,
-            "price_ton": stars_to_ton(result_stars),
-            "image_url": None,
-            "emoji": result_emoji,
-            "is_nft": False,
+            **_craft_gift(gift, result_stars),
+            "emoji": None,
         },
     }
 

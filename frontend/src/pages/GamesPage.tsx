@@ -39,7 +39,7 @@ const ICONS: Record<string, ReactNode> = {
 
 const GAMES = [
   { id: "Апгрейд", icon: "upgrade", tone: "gold", text: "Обменяй подарок на более дорогой" },
-  { id: "Крафт", icon: "craft", tone: "violet", text: "Переплавь 3–10 предметов в один: может выпасть и лучше, и хуже" },
+  { id: "Крафт", icon: "craft", tone: "violet", text: "Переплавь 3–10 предметов в подарок: выпадет лучше или хуже" },
   { id: "Ракетка", icon: "rocket", tone: "red", text: "Забери выигрыш до того, как она улетит" },
   { id: "Мины", icon: "mines", tone: "ice", text: "Открывай клетки и обходи мины" },
   { id: "Ледяная шахта", icon: "snowfall", tone: "ice", text: "Разбивай ледяные блоки и открывай сундуки" },

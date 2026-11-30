@@ -25,7 +25,7 @@ from craft_data import (
     CRAFT_MAX_MULTIPLIER,
     CRAFT_MIN_ITEMS,
     CRAFT_MIN_MULTIPLIER,
-    CRAFT_TIERS,
+    CRAFT_MULTIPLIERS,
     CRAFT_WEIGHT_TOTAL,
 )
 from game_settings import get_global_return_factor
@@ -64,7 +64,7 @@ async def public_game_settings(session: AsyncSession = Depends(get_session)):
                     "multiplier": multiplier,
                     "chance": weight / CRAFT_WEIGHT_TOTAL,
                 }
-                for multiplier, weight, _name, _emoji in CRAFT_TIERS
+                for multiplier, weight in CRAFT_MULTIPLIERS
             ],
         },
     }
