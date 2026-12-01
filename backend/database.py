@@ -152,6 +152,49 @@ class InventoryItem(Base):
     gift: Mapped[Gift | None] = relationship()
 
 
+class TelegramBusinessConnection(Base):
+    """Authorized Telegram business account used as the real gift vault."""
+
+    __tablename__ = "telegram_business_connections"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    owner_telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    can_view_gifts: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    can_transfer_gifts: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class GiftWithdrawal(Base):
+    """Idempotency and audit record for a real Telegram gift transfer."""
+
+    __tablename__ = "gift_withdrawals"
+    __table_args__ = (UniqueConstraint("inventory_id", name="uq_gift_withdrawal_inventory"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    inventory_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    owned_gift_id: Mapped[str] = mapped_column(String, nullable=False)
+    gift_name: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending")
+    detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Служебные поля очереди: сколько попыток и когда следующая.
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class Upgrade(Base):
     __tablename__ = "upgrades"
 
@@ -489,12 +532,37 @@ async def _migrate_game_return_factor(connection) -> None:
             ))
 
 
+async def _migrate_gift_withdrawals(connection) -> None:
+    """Догоняем схему очереди выводов: attempts и next_attempt_at."""
+    if connection.dialect.name == "postgresql":
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals "
+            "ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0"
+        ))
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals "
+            "ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ"
+        ))
+        return
+    rows = (await connection.execute(text("PRAGMA table_info(gift_withdrawals)"))).all()
+    existing = {row[1] for row in rows}
+    if "attempts" not in existing:
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+        ))
+    if "next_attempt_at" not in existing:
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals ADD COLUMN next_attempt_at DATETIME"
+        ))
+
+
 async def init_db() -> None:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
         await _migrate_inventory(connection)
         await _migrate_users(connection)
         await _migrate_game_return_factor(connection)
+        await _migrate_gift_withdrawals(connection)
 
 
 async def seed_db() -> None:

@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_IDS, MAX_LUCK
+import gift_vault
 from database import AppSetting, User, get_session
 from games import CASES
 from game_settings import (
@@ -241,6 +242,29 @@ async def admin_settings(
 
 class GlobalReturnFactorRequest(BaseModel):
     factor: float = Field(ge=MIN_GLOBAL_RETURN_FACTOR, le=MAX_GLOBAL_RETURN_FACTOR)
+
+
+@router.get("/vault")
+async def admin_vault(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Состояние банка подарков: подключение, склад и очередь вывода."""
+    await _load_admin(session, telegram_id, init_data)
+    return await gift_vault.vault_status(session)
+
+
+@router.post("/vault/run")
+async def admin_vault_run(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Разобрать очередь вывода прямо сейчас."""
+    await _load_admin(session, telegram_id, init_data)
+    result = await gift_vault.run_pass(limit=50)
+    return {"ok": True, "processed": result, "status": await gift_vault.vault_status(session)}
 
 
 @router.post("/settings/global-return-factor")

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type InventoryItem, type SellResult } from "../api";
+import { api, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
@@ -47,6 +47,8 @@ export default function ProfilePage({
   const [sellBusy, setSellBusy] = useState<Set<number>>(new Set());
   const [sellAllBusy, setSellAllBusy] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState<Set<number>>(new Set());
+  const [withdrawals, setWithdrawals] = useState<Record<number, WithdrawalInfo>>({});
+  const [bankReady, setBankReady] = useState<boolean | null>(null);
 
   const loadInventory = useCallback(async () => {
     try {
@@ -59,9 +61,38 @@ export default function ProfilePage({
     }
   }, [telegramId]);
 
+  const loadWithdrawals = useCallback(async () => {
+    try {
+      const data = await api.getWithdrawals(telegramId);
+      setBankReady(data.bank_ready);
+      const map: Record<number, WithdrawalInfo> = {};
+      for (const row of data.withdrawals) map[row.inventory_id] = row;
+      setWithdrawals(map);
+      // Доставленный подарок исчезает из инвентаря — уберём и локально.
+      setInventory((cur) => cur.filter((item) => map[item.inventory_id]?.status !== "delivered"));
+    } catch {
+      /* банк может быть не настроен — это не ошибка экрана */
+    }
+  }, [telegramId]);
+
   useEffect(() => {
     void loadInventory();
   }, [loadInventory]);
+
+  useEffect(() => {
+    void loadWithdrawals();
+  }, [loadWithdrawals]);
+
+  // Пока в очереди есть заявки — обновляем статусы, чтобы игрок видел,
+  // когда подарок уйдёт из банка автоматически.
+  const pendingCount = Object.values(withdrawals).filter(
+    (row) => row.status === "queued" || row.status === "processing",
+  ).length;
+  useEffect(() => {
+    if (pendingCount === 0) return;
+    const timer = window.setInterval(() => void loadWithdrawals(), 5000);
+    return () => window.clearInterval(timer);
+  }, [pendingCount, loadWithdrawals]);
 
   const handleSell = async (item: InventoryItem) => {
     setSellBusy((cur) => new Set([...cur, item.inventory_id]));
@@ -100,10 +131,34 @@ export default function ProfilePage({
     setWithdrawBusy((cur) => new Set([...cur, item.inventory_id]));
     try {
       const result = await api.withdrawInventoryItem(telegramId, item.inventory_id);
-      setInventory((cur) => cur.filter((i) => i.inventory_id !== item.inventory_id));
+      if (result.item_removed) {
+        setInventory((cur) => cur.filter((i) => i.inventory_id !== item.inventory_id));
+        setWithdrawals((cur) => {
+          const next = { ...cur };
+          delete next[item.inventory_id];
+          return next;
+        });
+      } else {
+        setWithdrawals((cur) => ({
+          ...cur,
+          [item.inventory_id]: {
+            inventory_id: item.inventory_id,
+            gift_name: result.gift_name,
+            status: result.status,
+            detail: null,
+            attempts: 0,
+            updated_at: null,
+          },
+        }));
+      }
       alert(result.message);
+      void loadWithdrawals();
+      void loadInventory();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Не удалось вывести предмет");
+      const message = err instanceof Error ? err.message : "Не удалось вывести предмет";
+      alert(message);
+      // Детализируем стандартные ситуации, чтобы не было непонятно.
+      if (/TELEGRAM_VAULT_OWNER_ID|не подключ/.test(message)) setBankReady(false);
     } finally {
       setWithdrawBusy((cur) => {
         const next = new Set(cur);
@@ -161,6 +216,17 @@ export default function ProfilePage({
         </div>
       </div>
       <div className="inventory-section">
+        {bankReady === false && (
+          <p className="notice">
+            Банк подарков не подключён — вывод недоступен. Подключите аккаунт-банк в
+            админ-панели.
+          </p>
+        )}
+        {bankReady === true && pendingCount > 0 && (
+          <p className="notice good">
+            В очереди на вывод: {pendingCount} — подарки уходят автоматически.
+          </p>
+        )}
         <div className="inventory-section-head">
           <h3 className="menu-section-title">Инвентарь</h3>
           {inventory.length > 0 && (
@@ -173,7 +239,11 @@ export default function ProfilePage({
           <p className="empty">Инвентарь пуст. Открой кейсы, чтобы получить предметы.</p>
         ) : (
           <div className="inventory-grid">
-            {inventory.map((item) => (
+            {inventory.map((item) => {
+              const withdrawal = withdrawals[item.inventory_id];
+              const queued =
+                withdrawal?.status === "queued" || withdrawal?.status === "processing";
+              return (
               <article key={item.inventory_id} className={`inventory-card ${item.kind === "prize" ? "case-prize" : "catalog-gift"}`}>
                 <div className="inventory-card-art">
                   <InventoryArtwork item={item} />
@@ -182,12 +252,16 @@ export default function ProfilePage({
                 <div className="inventory-card-info">
                   <div className="inventory-name" title={item.name}>{item.name}</div>
                   <div className="inventory-value">{item.price_stars} ⭐</div>
+                  {queued && <span className="inventory-queue">В очереди на вывод</span>}
+                  {withdrawal?.status === "failed" && (
+                    <span className="inventory-queue bad">Ошибка вывода: {withdrawal.detail ?? "попробуйте снова"}</span>
+                  )}
                 </div>
                 <div className="inventory-card-actions">
                   <button
                     className="inventory-action sell"
                     onClick={() => handleSell(item)}
-                    disabled={sellBusy.has(item.inventory_id)}
+                    disabled={sellBusy.has(item.inventory_id) || queued}
                   >
                     {sellBusy.has(item.inventory_id) ? "…" : "Продать"}
                   </button>
@@ -196,11 +270,16 @@ export default function ProfilePage({
                     onClick={() => handleWithdraw(item)}
                     disabled={withdrawBusy.has(item.inventory_id)}
                   >
-                    {withdrawBusy.has(item.inventory_id) ? "…" : "Получить"}
+                    {withdrawBusy.has(item.inventory_id)
+                      ? "…"
+                      : queued
+                        ? "В очереди…"
+                        : "Получить"}
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

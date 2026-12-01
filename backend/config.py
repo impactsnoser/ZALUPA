@@ -100,5 +100,12 @@ ADMIN_IDS = _parse_admin_ids(DEFAULT_ADMIN_IDS) | _parse_admin_ids(
     os.getenv("ADMIN_IDS", "")
 )
 
+# Numeric Telegram ID of the personal account connected as the gift vault
+# through Telegram Business. Never accept another business account as stock.
+try:
+    TELEGRAM_VAULT_OWNER_ID = int(os.getenv("TELEGRAM_VAULT_OWNER_ID", "0").strip() or 0)
+except ValueError:
+    TELEGRAM_VAULT_OWNER_ID = 0
+
 # Максимальный множитель удачи: выше — уже совсем не рыночные шансы.
 MAX_LUCK = min(10.0, max(1.0, _env_float("MAX_LUCK", "5")))

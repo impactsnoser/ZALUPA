@@ -31,12 +31,13 @@ from config import (
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_WEBHOOK_DISABLED,
     TELEGRAM_WEBHOOK_SECRET,
+    TELEGRAM_VAULT_OWNER_ID,
     TONCENTER_API_KEY,
     TONCENTER_BASE,
     TON_DEPOSIT_ADDRESS,
     TON_DEPOSIT_TTL_SECONDS,
 )
-from database import Payment, User, WalletTransaction, get_session
+from database import Payment, TelegramBusinessConnection, User, WalletTransaction, get_session
 from telegram_auth import get_init_data, verify_telegram_id
 
 log = logging.getLogger(__name__)
@@ -407,6 +408,45 @@ async def deposit_stars(
     }
 
 
+async def _vault_help_text(session: AsyncSession) -> str:
+    """Инструкция для владельца аккаунта-банка."""
+    import gift_vault
+
+    status = await gift_vault.vault_status(session)
+    if not status["owner_configured"]:
+        return (
+            "Банк подарков не настроен.\n"
+            "Добавьте переменную TELEGRAM_VAULT_OWNER_ID со своим Telegram ID "
+            "в настройках сервиса на Railway."
+        )
+    if not status["connected"]:
+        return (
+            "Telegram ID банка принят, но аккаунт не подключён.\n"
+            "Откройте в Telegram этого аккаунта: Настройки → Telegram Business → "
+            "Чаты-боты → добавьте бота и включите права «Подарки» "
+            "(просмотр и передача)."
+        )
+    if not status["ready"]:
+        missing = []
+        if not status["can_view_gifts"]:
+            missing.append("просмотр подарков")
+        if not status["can_transfer_gifts"]:
+            missing.append("передача подарков")
+        return (
+            "Аккаунт подключён, но не хватает прав: "
+            + ", ".join(missing)
+            + ". Включите их в настройках Telegram Business."
+        )
+    queue = status["queue"]
+    return (
+        "Банк подключён и работает.\n"
+        f"Подарков в банке: {status['gifts_in_bank']}\n"
+        f"В очереди вывода: {queue['pending']} (доставлено {queue['delivered']}, "
+        f"ошибок {queue['failed']})\n"
+        f"Проверка очереди каждые {status['poll_seconds']} с."
+    )
+
+
 @router.post(WEBHOOK_PATH)
 async def telegram_webhook(
     request: Request,
@@ -434,6 +474,41 @@ async def telegram_webhook(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Некорректный JSON") from exc
 
+    business_connection = update.get("business_connection")
+    if isinstance(business_connection, dict):
+        owner_id = int((business_connection.get("user") or {}).get("id") or 0)
+        connection_id = str(business_connection.get("id") or "")
+        if not TELEGRAM_VAULT_OWNER_ID:
+            log.warning("Business account connection ignored: set TELEGRAM_VAULT_OWNER_ID first")
+            return {"ok": True}
+        if owner_id != TELEGRAM_VAULT_OWNER_ID or not connection_id:
+            log.warning("Ignoring Telegram Business connection from non-vault account %s", owner_id)
+            return {"ok": True}
+
+        rights = business_connection.get("rights") or {}
+        async with session.begin():
+            connection = await session.get(TelegramBusinessConnection, connection_id)
+            if connection is None:
+                connection = TelegramBusinessConnection(
+                    id=connection_id,
+                    owner_telegram_id=owner_id,
+                    is_enabled=bool(business_connection.get("is_enabled")),
+                )
+                session.add(connection)
+            connection.owner_telegram_id = owner_id
+            connection.is_enabled = bool(business_connection.get("is_enabled"))
+            connection.can_view_gifts = bool(rights.get("can_view_gifts_and_stars"))
+            connection.can_transfer_gifts = bool(rights.get("can_transfer_and_upgrade_gifts"))
+        log.info(
+            "Telegram gift vault connection %s for %s (enabled=%s, view=%s, transfer=%s)",
+            connection_id,
+            owner_id,
+            business_connection.get("is_enabled"),
+            rights.get("can_view_gifts_and_stars"),
+            rights.get("can_transfer_and_upgrade_gifts"),
+        )
+        return {"ok": True}
+
     pre_checkout = update.get("pre_checkout_query")
     if isinstance(pre_checkout, dict):
         query_id = pre_checkout.get("id")
@@ -453,6 +528,18 @@ async def telegram_webhook(
         return {"ok": True}
 
     message = update.get("message") or update.get("edited_message")
+    if isinstance(message, dict):
+        text = str(message.get("text") or "").strip().lower()
+        sender = (message.get("from") or {}).get("id")
+        if text in {"/start", "/bank", "банк", "бanc", "вывод"} and int(sender or 0) == int(
+            TELEGRAM_VAULT_OWNER_ID or 0
+        ):
+            try:
+                await telegram_bot.send_message(int(sender), await _vault_help_text(session))
+            except telegram_bot.BotApiError as exc:
+                log.warning("vault help: %s", exc)
+            return {"ok": True}
+
     successful_payment = (message or {}).get("successful_payment")
     if isinstance(successful_payment, dict):
         invoice_payload = successful_payment.get("invoice_payload", "")

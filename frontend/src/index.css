@@ -943,6 +943,36 @@ audio#secret-track { display: none; }
 .btn.small { min-height: 34px; padding: 0 12px; border-radius: 10px; font-size: 12px; }
 .admin-entry { border-color: rgba(242, 184, 75, 0.35); }
 
+/* ============ Банк подарков ============ */
+.inventory-queue {
+    display: inline-block; margin-top: 3px; padding: 2px 8px;
+    border-radius: 999px; background: rgba(143, 227, 255, 0.14);
+    border: 1px solid rgba(143, 227, 255, 0.28);
+    color: var(--frost); font-size: 9px; font-weight: 700; letter-spacing: 0.02em;
+}
+.inventory-queue.bad {
+    background: rgba(255, 59, 82, 0.14); border-color: rgba(255, 59, 82, 0.3);
+    color: #ffb3bd;
+}
+.vault-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vault-cell {
+    display: grid; gap: 3px; padding: 11px 12px; border-radius: 14px;
+    background: var(--felt-2); border: 1px solid var(--line);
+}
+.vault-cell small { color: var(--snow-dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+.vault-cell b { font: 700 15px var(--font-display); }
+.vault-cell.good { border-color: rgba(95, 224, 162, 0.35); background: rgba(95, 224, 162, 0.08); }
+.vault-cell.good b { color: var(--good); }
+.vault-cell.bad { border-color: rgba(255, 59, 82, 0.32); background: rgba(255, 59, 82, 0.08); }
+.vault-cell.bad b { color: #ff8a98; }
+.vault-hint { color: var(--snow-dim); font-size: 11px; line-height: 1.5; }
+.vault-hint ol { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 4px; }
+.vault-stock { display: flex; flex-wrap: wrap; gap: 5px; max-height: 120px; overflow-y: auto; }
+.vault-chip {
+    padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    background: var(--felt-3); border: 1px solid var(--line); color: var(--snow-dim);
+}
+
 /* ============ Крафт ============ */
 .menu-ico.tone-violet { background: linear-gradient(145deg, #a678ff, #5b2fb8); }
 .craft { position: relative; display: grid; gap: 12px; }

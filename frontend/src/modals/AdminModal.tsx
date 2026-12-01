@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AdminCaseSetting, type AdminUser } from "../api";
+import { api, type AdminCaseSetting, type AdminUser, type VaultStatus } from "../api";
 import { fmt } from "../lib/format";
 import Sheet from "../ui/Sheet";
 
@@ -30,6 +30,7 @@ export default function AdminModal({
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [userPriceFilter, setUserPriceFilter] = useState<number | null>(null);
+  const [vault, setVault] = useState<VaultStatus | null>(null);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -53,6 +54,37 @@ export default function AdminModal({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadVault = useCallback(async () => {
+    try {
+      setVault(await api.getVaultStatus(telegramId));
+    } catch (err) {
+      setVault(null);
+      console.warn("vault status unavailable", err);
+    }
+  }, [telegramId]);
+
+  useEffect(() => {
+    void loadVault();
+  }, [loadVault]);
+
+  async function runVaultNow() {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.runVault(telegramId);
+      const processed = result.processed ?? {};
+      setNote(
+        `Очередь обработана: доставлено ${processed.delivered ?? 0}, ждёт ${processed.queued ?? 0}`,
+      );
+      setVault(result.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось обработать очередь");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function search() {
     setBusy(true);
@@ -178,6 +210,81 @@ export default function AdminModal({
     <Sheet title="Админ-панель" onClose={onClose} tall>
       {error && <p className="notice bad">{error}</p>}
       {note && <p className="notice good">{note}</p>}
+
+      <section className="admin-block">
+        <h3 className="admin-title">Банк подарков</h3>
+        {vault ? (
+          <>
+            <div className="vault-grid">
+              <div className={`vault-cell ${vault.ready ? "good" : "bad"}`}>
+                <small>Статус</small>
+                <b>{vault.ready ? "работает" : vault.connected ? "нет прав" : "не подключён"}</b>
+              </div>
+              <div className="vault-cell">
+                <small>Подарков в банке</small>
+                <b>{vault.gifts_in_bank}</b>
+              </div>
+              <div className="vault-cell">
+                <small>В очереди</small>
+                <b>{vault.queue.pending}</b>
+              </div>
+              <div className="vault-cell">
+                <small>Доставлено / ошибки</small>
+                <b>
+                  {vault.queue.delivered} / {vault.queue.failed}
+                </b>
+              </div>
+            </div>
+            {!vault.owner_configured && (
+              <p className="vault-hint">
+                Задайте <b>TELEGRAM_VAULT_OWNER_ID</b> (ваш числовой Telegram ID) в переменных
+                сервиса на Railway.
+              </p>
+            )}
+            {vault.owner_configured && !vault.connected && (
+              <p className="vault-hint">
+                Подключите бота к аккаунту-банку:
+                <ol>
+                  <li>Откройте в Telegram аккаунт, где лежат подарки.</li>
+                  <li>Настройки → Telegram Business → Чаты-боты.</li>
+                  <li>Добавьте бота и включите «Подарки» (просмотр и передача).</li>
+                </ol>
+              </p>
+            )}
+            {vault.connected && !vault.ready && (
+              <p className="vault-hint">
+                Не хватает прав:{" "}
+                {[!vault.can_view_gifts ? "просмотр подарков" : "", !vault.can_transfer_gifts ? "передача подарков" : ""]
+                  .filter(Boolean)
+                  .join(", ")}
+                . Включите их в настройках Telegram Business.
+              </p>
+            )}
+            {vault.ready && vault.available_gifts.length > 0 && (
+              <div className="vault-stock">
+                {vault.available_gifts.map((gift) => (
+                  <span key={gift.name} className="vault-chip">
+                    {gift.name}
+                    {gift.count > 1 ? ` ×${gift.count}` : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+            {vault.ready && vault.available_gifts.length === 0 && (
+              <p className="vault-hint">В банке нет подарков, доступных для передачи.</p>
+            )}
+            <p className="vault-hint">
+              Вывод полностью автоматический: очередь проверяется каждые {vault.poll_seconds} с.
+              {vault.stock_error ? ` Ошибка чтения банка: ${vault.stock_error}` : ""}
+            </p>
+            <button className="btn primary wide" onClick={() => void runVaultNow()} disabled={busy}>
+              {busy ? "Обрабатываем…" : "Обработать очередь сейчас"}
+            </button>
+          </>
+        ) : (
+          <p className="vault-hint">Загружаем состояние банка…</p>
+        )}
+      </section>
 
       <section className="admin-block">
         <h3 className="admin-title">Общий коэффициент выплат · {Math.round(returnFactor * 100)}%</h3>

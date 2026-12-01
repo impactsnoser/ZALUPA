@@ -158,14 +158,68 @@ export interface SellAllResult extends SellResult {
   sold_count: number;
 }
 
+export type WithdrawalStatus =
+  | "queued"
+  | "processing"
+  | "delivered"
+  | "failed"
+  | "uncertain"
+  | "pending"
+  | "waiting";
+
+export interface WithdrawalInfo {
+  inventory_id: number;
+  gift_name: string;
+  status: WithdrawalStatus;
+  detail: string | null;
+  attempts: number;
+  updated_at: string | null;
+}
+
 export interface WithdrawResult {
+  delivered: boolean;
+  status: WithdrawalStatus;
+  inventory_id: number;
+  gift_name: string;
+  item_removed: boolean;
+  message: string;
   withdrawn: {
     inventory_id: number;
     name: string;
     image_url: string | null;
     is_nft: boolean;
   };
-  message: string;
+}
+
+export interface WithdrawalsResponse {
+  bank_ready: boolean;
+  bank_connected: boolean;
+  owner_configured: boolean;
+  queue_size: number;
+  withdrawals: WithdrawalInfo[];
+}
+
+export interface VaultStatus {
+  owner_configured: boolean;
+  owner_id: number;
+  connected: boolean;
+  ready: boolean;
+  can_view_gifts: boolean;
+  can_transfer_gifts: boolean;
+  connection_enabled: boolean;
+  connection_updated_at: string | null;
+  gifts_in_bank: number;
+  available_gifts: { name: string; count: number }[];
+  stock_error: string;
+  queue: {
+    queued: number;
+    processing: number;
+    delivered: number;
+    failed: number;
+    uncertain: number;
+    pending: number;
+  };
+  poll_seconds: number;
 }
 
 export interface AdminUser {
@@ -569,6 +623,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ telegram_id: telegramId, inventory_id: inventoryId }),
     }),
+  getWithdrawals: (telegramId: number) =>
+    request<WithdrawalsResponse>(`/api/inventory/withdrawals/${telegramId}`),
+  getVaultStatus: (telegramId: number) =>
+    request<VaultStatus>(`/api/admin/vault?telegram_id=${telegramId}`),
+  runVault: (telegramId: number) =>
+    request<{ processed: Record<string, number>; status: VaultStatus }>(
+      `/api/admin/vault/run?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
   adminUsers: (telegramId: number, query: string) =>
     request<{ users: AdminUser[] }>(
       `/api/admin/users?telegram_id=${telegramId}&q=${encodeURIComponent(query)}`,

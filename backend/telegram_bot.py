@@ -22,6 +22,11 @@ TIMEOUT = 20.0
 class BotApiError(RuntimeError):
     """Ошибка Telegram Bot API с человекочитаемым текстом."""
 
+    def __init__(self, message: str, *, uncertain: bool = False):
+        super().__init__(message)
+        # A timeout can happen after Telegram already processed a transfer.
+        self.uncertain = uncertain
+
 
 async def _call(method: str, payload: dict) -> dict:
     if not TELEGRAM_BOT_TOKEN:
@@ -35,7 +40,10 @@ async def _call(method: str, payload: dict) -> dict:
             response = await client.post(url, json=payload)
     except httpx.HTTPError as exc:
         log.error("Telegram Bot API %s: сеть недоступна: %s", method, exc)
-        raise BotApiError("Telegram недоступен, попробуйте ещё раз позже.") from exc
+        raise BotApiError(
+            "Telegram недоступен. Проверьте статус подарка перед повторной попыткой.",
+            uncertain=True,
+        ) from exc
 
     try:
         data = response.json()
@@ -82,7 +90,7 @@ async def set_webhook(url: str, secret_token: str) -> None:
         {
             "url": url,
             "secret_token": secret_token,
-            "allowed_updates": ["message", "pre_checkout_query"],
+            "allowed_updates": ["message", "pre_checkout_query", "business_connection"],
             "drop_pending_updates": False,
         },
     )
@@ -90,3 +98,38 @@ async def set_webhook(url: str, secret_token: str) -> None:
 
 async def delete_webhook() -> None:
     await _call("deleteWebhook", {"drop_pending_updates": False})
+
+
+async def get_business_account_gifts(
+    business_connection_id: str, *, limit: int = 100, offset: int = 0
+) -> dict:
+    """Fetch owned gifts from the connected Telegram Business account."""
+    result = await _call(
+        "getBusinessAccountGifts",
+        {
+            "business_connection_id": business_connection_id,
+            "exclude_unique": False,
+            "limit": limit,
+            "offset": offset,
+        },
+    )
+    return result if isinstance(result, dict) else {}
+
+
+async def send_message(chat_id: int, text: str) -> None:
+    """Простое сообщение в чат: подсказки владельцу банка."""
+    await _call("sendMessage", {"chat_id": chat_id, "text": text})
+
+
+async def transfer_business_gift(
+    *, business_connection_id: str, owned_gift_id: str, recipient_id: int
+) -> None:
+    """Transfer an owned collectible; never spend vault Stars implicitly."""
+    await _call(
+        "transferGift",
+        {
+            "business_connection_id": business_connection_id,
+            "owned_gift_id": owned_gift_id,
+            "new_owner_chat_id": recipient_id,
+        },
+    )
