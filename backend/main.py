@@ -167,7 +167,11 @@ async def health(session: AsyncSession = Depends(get_session)):
         await session.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — healthcheck должен вернуть понятный статус
         raise HTTPException(status_code=503, detail="База данных недоступна") from exc
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        # Диагностика банка без походов в Telegram: видно, подключён ли вывод.
+        **await gift_vault.vault_flags(session),
+    }
 
 
 @app.get("/api/gifts")

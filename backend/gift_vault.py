@@ -451,6 +451,22 @@ async def vault_status(session: AsyncSession) -> dict:
     }
 
 
+async def vault_flags(session: AsyncSession) -> dict:
+    """Дешёвые флаки банка без обращений к Telegram — для healthcheck."""
+    connection = await active_connection(session)
+    stats = await queue_stats(session)
+    return {
+        "owner_configured": vault_configured(),
+        "bank_connected": connection is not None,
+        "bank_ready": bool(
+            connection is not None
+            and connection.can_view_gifts
+            and connection.can_transfer_gifts
+        ),
+        "queue_pending": stats["pending"],
+    }
+
+
 async def user_withdrawals(session: AsyncSession, user_id: int) -> list[dict]:
     """Статусы выводов конкретного игрока."""
     rows = list(
