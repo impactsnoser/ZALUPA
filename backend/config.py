@@ -107,5 +107,12 @@ try:
 except ValueError:
     TELEGRAM_VAULT_OWNER_ID = 0
 
+# Userbot (MTProto) для передачи NFT-подарков без Telegram Business.
+# api_id/api_hash берутся на my.telegram.org, сессия создаётся
+# backend/userbot_login.py и хранится только в Railway → Variables.
+TELEGRAM_API_ID = _env_int("TELEGRAM_API_ID", 0)
+TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "").strip()
+TELEGRAM_USER_SESSION = os.getenv("TELEGRAM_USER_SESSION", "").strip()
+
 # Максимальный множитель удачи: выше — уже совсем не рыночные шансы.
 MAX_LUCK = min(10.0, max(1.0, _env_float("MAX_LUCK", "5")))

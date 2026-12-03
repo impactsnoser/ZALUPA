@@ -265,17 +265,19 @@ export default function ProfilePage({
                   >
                     {sellBusy.has(item.inventory_id) ? "…" : "Продать"}
                   </button>
-                  <button
-                    className="inventory-action withdraw"
-                    onClick={() => handleWithdraw(item)}
-                    disabled={withdrawBusy.has(item.inventory_id)}
-                  >
-                    {withdrawBusy.has(item.inventory_id)
-                      ? "…"
-                      : queued
-                        ? "В очереди…"
-                        : "Получить"}
-                  </button>
+                  {item.is_nft && (
+                    <button
+                      className="inventory-action withdraw"
+                      onClick={() => handleWithdraw(item)}
+                      disabled={withdrawBusy.has(item.inventory_id)}
+                    >
+                      {withdrawBusy.has(item.inventory_id)
+                        ? "…"
+                        : queued
+                          ? "В очереди…"
+                          : "Получить"}
+                    </button>
+                  )}
                 </div>
               </article>
               );

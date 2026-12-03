@@ -217,7 +217,14 @@ export default function AdminModal({
           <>
             <div className="vault-grid">
               <div className={`vault-cell ${vault.ready ? "good" : "bad"}`}>
-                <small>Статус</small>
+                <small>
+                  Статус ·{" "}
+                  {vault.backend === "userbot"
+                    ? "userbot"
+                    : vault.backend === "business"
+                      ? "Business"
+                      : "нет"}
+                </small>
                 <b>{vault.ready ? "работает" : vault.connected ? "нет прав" : "не подключён"}</b>
               </div>
               <div className="vault-cell">
@@ -237,11 +244,24 @@ export default function AdminModal({
             </div>
             {!vault.owner_configured && (
               <p className="vault-hint">
-                Задайте <b>TELEGRAM_VAULT_OWNER_ID</b> (ваш числовой Telegram ID) в переменных
-                сервиса на Railway.
+                Задайте в переменных сервиса на Railway: <b>TELEGRAM_API_ID</b>,{" "}
+                <b>TELEGRAM_API_HASH</b> и <b>TELEGRAM_USER_SESSION</b> (userbot).
+                Сессию создаёт <code>backend/userbot_login.py</code>. Как запасной
+                вариант — <b>TELEGRAM_VAULT_OWNER_ID</b> и Telegram Business.
               </p>
             )}
-            {vault.owner_configured && !vault.connected && (
+            {vault.backend === "userbot" && (
+              <p className="vault-hint">
+                Userbot:{" "}
+                {vault.userbot.connected
+                  ? "подключён"
+                  : vault.userbot.configured
+                    ? "настроен, соединение при первой передаче"
+                    : "не настроен"}
+                . Передаются только коллекционные (NFT) подарки.
+              </p>
+            )}
+            {vault.backend !== "userbot" && vault.owner_configured && !vault.connected && (
               <p className="vault-hint">
                 Подключите бота к аккаунту-банку:
                 <ol>
@@ -251,7 +271,7 @@ export default function AdminModal({
                 </ol>
               </p>
             )}
-            {vault.connected && !vault.ready && (
+            {vault.backend === "business" && vault.connected && !vault.ready && (
               <p className="vault-hint">
                 Не хватает прав:{" "}
                 {[!vault.can_view_gifts ? "просмотр подарков" : "", !vault.can_transfer_gifts ? "передача подарков" : ""]

@@ -195,13 +195,25 @@ export interface WithdrawalsResponse {
   bank_ready: boolean;
   bank_connected: boolean;
   owner_configured: boolean;
+  backend?: "userbot" | "business" | "none";
   queue_size: number;
   withdrawals: WithdrawalInfo[];
+}
+
+export interface UserbotStatus {
+  available: boolean;
+  configured: boolean;
+  api_id_set: boolean;
+  api_hash_set: boolean;
+  session_set: boolean;
+  connected: boolean;
 }
 
 export interface VaultStatus {
   owner_configured: boolean;
   owner_id: number;
+  backend: "userbot" | "business" | "none";
+  userbot: UserbotStatus;
   connected: boolean;
   ready: boolean;
   can_view_gifts: boolean;

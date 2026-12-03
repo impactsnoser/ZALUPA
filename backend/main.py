@@ -40,6 +40,7 @@ from database import (
 from telegram_auth import get_init_data, verify_telegram_id
 import telegram_bot
 import gift_vault
+import gift_userbot
 import live_feed
 from admin import router as admin_router
 from games import router as games_router
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
     gift_vault.start_worker()
     yield
     await gift_vault.stop_worker()
+    await gift_userbot.stop()
     await close_db()
 
 
@@ -140,7 +142,7 @@ def _gift_dict(gift: Gift) -> dict:
     }
 
 
-def _inventory_dict(item: InventoryItem) -> dict:
+def _inventory_dict(item: InventoryItem, nft_names: set[str] | None = None) -> dict:
     if item.gift is not None:
         return {
             "inventory_id": item.id,
@@ -158,10 +160,20 @@ def _inventory_dict(item: InventoryItem) -> dict:
         "name": item.prize_name or "Приз",
         "price_stars": item.prize_value_stars or 0,
         "image_url": item.prize_image_url,
-        "is_nft": False,
+        "is_nft": bool(
+            item.prize_name
+            and nft_names
+            and item.prize_name.strip().casefold() in nft_names
+        ),
         "kind": "prize",
         "emoji": item.prize_emoji,
     }
+
+
+async def _nft_gift_names(session: AsyncSession) -> set[str]:
+    """Названия подарков каталога, помеченных как коллекционные (NFT)."""
+    rows = await session.scalars(select(Gift.name).where(Gift.is_nft.is_(True)))
+    return {name.strip().casefold() for name in rows if name}
 
 
 async def _cheapest_gift(session: AsyncSession) -> Gift | None:
@@ -226,6 +238,7 @@ async def get_user(
     if user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
+    nft_names = await _nft_gift_names(session)
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -235,7 +248,7 @@ async def get_user(
         "stars_per_ton": STARS_PER_TON,
         "created_at": user.created_at,
         "inventory": [
-            _inventory_dict(item)
+            _inventory_dict(item, nft_names)
             for item in sorted(user.inventory, key=lambda item: item.id)
         ],
     }
@@ -258,12 +271,18 @@ async def register(
             existing_id = await session.scalar(
                 select(User.id).where(User.telegram_id == req.telegram_id)
             )
+            clean_username = (req.username or "").strip().lstrip("@") or None
             if existing_id is not None:
+                # Username мог появиться или смениться после регистрации —
+                # он нужен userbot'у, чтобы найти получателя подарка.
+                existing = await session.get(User, existing_id)
+                if existing is not None and clean_username != existing.username:
+                    existing.username = clean_username
                 return {"telegram_id": req.telegram_id, "created": False}
 
             user = User(
                 telegram_id=req.telegram_id,
-                username=req.username,
+                username=clean_username,
                 balance_stars=WELCOME_STARS,
             )
             session.add(user)
@@ -358,7 +377,8 @@ async def get_inventory(
             .order_by(InventoryItem.id.desc())
         )
     ).all()
-    return {"items": [_inventory_dict(item) for item in items]}
+    nft_names = await _nft_gift_names(session)
+    return {"items": [_inventory_dict(item, nft_names) for item in items]}
 
 
 @app.post("/api/inventory/sell-item")
@@ -465,18 +485,22 @@ async def withdraw_inventory_item(
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
 ):
-    """Р’С‹РІРѕРґ РЅР°СЃС‚РѕСЏС‰РµРіРѕ РїРѕРґР°СЂРєР° РёР· Р±Р°РЅРєa РІ Telegram РёРіСЂРѕРєР°.
+    """Вывод настоящего подарка из банка в Telegram игрока.
 
-    РќР°Р¶Р°С‚РёРµ В«РџРѕР»СѓС‡РёС‚СЊВ» СЃС‚Р°РІРёС‚ РїСЂРµРґРјРµС‚ РІ РѕС‡РµСЂРµРґСЊ; РµСЃР»Рё Р±Р°РЅРє РїРѕРґРєР»СЋС‡С‘РЅ Рё РІ РЅС‘Рј
-    РµСЃС‚СЊ РЅСѓР¶РЅС‹Р№ РїРѕРґР°СЂРѕРє вЂ” РїРµСЂРµРґР°С‘Рј СЃСЂР°Р·Сѓ. РРЅР°С‡Рµ РїСЂРµРґРјРµС‚ РѕСЃС‚Р°С‘С‚СЃСЏ РІ РёРЅРІРµРЅС‚Р°СЂРµ
-    Рё СѓС…РѕРґРёС‚ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё, РєРѕРіРґР° Р±Р°РЅРє РїРѕРїРѕР»РЅСЏС‚ (СЃРј. gift_vault).
+    Нажатие «Получить» ставит предмет в очередь; если банк подключён и в нём
+    есть нужный подарок — передаём сразу. Иначе предмет остаётся в инвентаре
+    и уходит автоматически, когда банк пополнят (см. gift_vault).
     """
     verify_telegram_id(req.telegram_id, init_data)
 
     if not gift_vault.vault_configured():
         raise HTTPException(
             status_code=503,
-            detail="Р‘Р°РЅРє РїРѕРґР°СЂРєРѕРІ РЅРµ РїРѕРґРєР»СЋС‡С‘РЅ: Р·Р°РґР°Р№С‚Рµ TELEGRAM_VAULT_OWNER_ID РІ Railway Рё РїРѕРґРєР»СЋС‡РёС‚Рµ Р°РєРєР°СѓРЅС‚ РІ Telegram Business.",
+            detail=(
+                "Банк подарков не подключён. Задайте TELEGRAM_API_ID, "
+                "TELEGRAM_API_HASH и TELEGRAM_USER_SESSION (userbot) "
+                "или подключите аккаунт в Telegram Business."
+            ),
         )
 
     async with session.begin():
@@ -491,29 +515,53 @@ async def withdraw_inventory_item(
             .with_for_update()
         )
         if item is None:
-            raise HTTPException(status_code=404, detail="РџСЂРµРґРјРµС‚ РЅРµ РЅР°Р№РґРµРЅ РІ РёРЅРІРµРЅС‚Р°СЂРµ")
+            raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
 
-        connection = await gift_vault.active_connection(session)
-        if connection is None:
+        backend_name, _connection = await gift_vault.backend(session)
+        if backend_name is None:
             raise HTTPException(
                 status_code=503,
-                detail="РђРєРєР°СѓРЅС‚-Р±Р°РЅРє РЅРµ РїРѕРґРєР»СЋС‡С‘РЅ. РџРѕРґРєР»СЋС‡РёС‚Рµ Р±РѕС‚Р° РІ Telegram Business (РќР°СЃС‚СЂРѕР№РєРё в†’ Telegram Business в†’ Р§Р°С‚С‹-Р±РѕС‚С‹) РЅР° Р°РєРєР°СѓРЅС‚Рµ Р±Р°РЅРєР°.",
+                detail=(
+                    "Банк подарков не подключён. Задайте TELEGRAM_API_ID, "
+                    "TELEGRAM_API_HASH и TELEGRAM_USER_SESSION (userbot) "
+                    "или подключите аккаунт в Telegram Business."
+                ),
             )
-        if not connection.can_view_gifts or not connection.can_transfer_gifts:
+
+        if backend_name == "userbot" and not (user.username or "").strip():
             raise HTTPException(
-                status_code=503,
-                detail="РЈ Р±РѕС‚Р° РЅРµС‚ РїСЂР°РІ РЅР° РїРѕРґР°СЂРєРё. Р’РєР»СЋС‡РёС‚Рµ В«РџРѕРґР°СЂРєРёВ» РґР»СЏ Р±РѕС‚Р° РІ РЅР°СЃС‚СЂРѕР№РєР°С… Telegram Business Р°РєРєР°СѓРЅС‚Р°-Р±Р°РЅРєР°.",
+                status_code=400,
+                detail=(
+                    "Для автоматической выдачи нужен @username в Telegram. "
+                    "Задайте его в настройках профиля и попробуйте снова."
+                ),
             )
 
         gift_name = item.prize_name or (item.gift.name if item.gift else "")
         if not gift_name:
-            raise HTTPException(status_code=400, detail="РќРµС‡РµРј Р·Р°РїРѕР»РЅСЏС‚СЊ РІС‹РІРѕРґ")
+            raise HTTPException(status_code=400, detail="Нечем заполнять вывод")
+
+        item_gift = item.gift
+        if item_gift is None and item.prize_name:
+            item_gift = await session.scalar(
+                select(Gift).where(
+                    func.lower(Gift.name) == item.prize_name.strip().lower()
+                )
+            )
+        if not (item_gift and item_gift.is_nft):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Вывести можно только коллекционные (NFT) подарки. "
+                    "Обычный подарок можно продать за звёзды."
+                ),
+            )
 
         withdrawal = await gift_vault.enqueue(session, item, user.id, gift_name)
         withdrawal_id = withdrawal.id
         status = withdrawal.status
 
-    # РџСЂРѕР±СѓРµРј РїРµСЂРµРґР°С‚СЊ СЃСЂР°Р·Сѓ, С‡С‚РѕР±С‹ РёРіСЂРѕРє РЅРµ Р¶РґР°Р» СЃР»РµРґСѓСЋС‰РµРіРѕ РїСЂРѕС…РѕРґР° РІРѕСЂРєРµСЂР°.
+    # Пробуем передать сразу, чтобы игрок не ждал следующего прохода воркера.
     outcome = await gift_vault.process_one(withdrawal_id)
     if outcome:
         status = outcome
@@ -524,9 +572,9 @@ async def withdraw_inventory_item(
 
     delivered = status == "delivered"
     message = (
-        "РџРѕРґР°СЂРѕРє РѕС‚РїСЂР°РІР»РµРЅ РІР°Рј РІ Telegram."
+        "Подарок отправлен вам в Telegram."
         if delivered
-        else "РџРѕРґР°СЂРѕРє РІ РѕС‡РµСЂРµРґРё: СѓР№РґС‘С‚ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё, РєР°Рє С‚РѕР»СЊРєРѕ РїРѕСЏРІРёС‚СЃСЏ РІ Р±Р°РЅРєРµ."
+        else "Подарок в очереди: уйдёт автоматически, как только появится в банке."
     )
     return {
         "delivered": delivered,
@@ -539,7 +587,7 @@ async def withdraw_inventory_item(
             "inventory_id": req.inventory_id,
             "name": gift_name,
             "image_url": item.prize_image_url or (item.gift.image_url if item.gift else None),
-            "is_nft": True,
+            "is_nft": bool(item_gift.is_nft) if item_gift else False,
         },
     }
 
@@ -557,14 +605,19 @@ async def get_withdrawals(
         raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     withdrawals = await gift_vault.user_withdrawals(session, user.id)
-    vault = await gift_vault.vault_status(session)
+    # Дешёвые флаги: профиль опрашивает этот эндпоинт часто, а vault_status
+    # ходит в Telegram за стоком.
+    vault = await gift_vault.vault_flags(session)
     return {
-        "bank_ready": vault["ready"],
-        "bank_connected": vault["connected"],
+        "bank_ready": vault["bank_ready"],
+        "bank_connected": vault["bank_connected"],
         "owner_configured": vault["owner_configured"],
-        "queue_size": vault["queue"]["pending"],
+        "backend": vault["backend"],
+        "queue_size": vault["queue_pending"],
         "withdrawals": withdrawals,
     }
+
+
 @app.post("/api/upgrade")
 async def upgrade(
     request: Request,
