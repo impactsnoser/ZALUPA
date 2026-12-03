@@ -612,6 +612,8 @@ async def vault_flags(session: AsyncSession) -> dict:
     return {
         "owner_configured": vault_configured(),
         "backend": backend_name or "none",
+        "userbot_available": gift_userbot.status()["available"],
+        "userbot_configured": gift_userbot.configured(),
         "bank_connected": backend_name is not None,
         "bank_ready": backend_name is not None,
         "queue_pending": stats["pending"],
