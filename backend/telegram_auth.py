@@ -81,6 +81,14 @@ def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
     (локальная разработка). Если токен настроен, но initData нет — запрос
     отклоняется, кроме случая ALLOW_DEV_AUTH=1.
     """
+    # Живой игрок: отмечаем запрос для счётчика онлайна.
+    try:
+        import live_feed
+
+        live_feed.heartbeat(int(requested_id))
+    except Exception:  # noqa: BLE001 — счётчик никогда не ломает запрос
+        pass
+
     if not TELEGRAM_BOT_TOKEN:
         return requested_id
 
