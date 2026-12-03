@@ -242,12 +242,22 @@ export default function AdminModal({
                 </b>
               </div>
             </div>
-            {!vault.owner_configured && (
+            {vault.backend === "none" && (
               <p className="vault-hint">
-                Задайте в переменных сервиса на Railway: <b>TELEGRAM_API_ID</b>,{" "}
-                <b>TELEGRAM_API_HASH</b> и <b>TELEGRAM_USER_SESSION</b> (userbot).
-                Сессию создаёт <code>backend/userbot_login.py</code>. Как запасной
-                вариант — <b>TELEGRAM_VAULT_OWNER_ID</b> и Telegram Business.
+                Userbot не настроен. Не хватает:{" "}
+                {[
+                  !vault.userbot.api_id_set ? "TELEGRAM_API_ID" : "",
+                  !vault.userbot.api_hash_set ? "TELEGRAM_API_HASH" : "",
+                  !vault.userbot.session_set ? "TELEGRAM_USER_SESSION" : "",
+                  !vault.userbot.available ? "пакет telethon" : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ") || "неизвестно"}
+                . Сессию создаёт <code>backend/userbot_login.py</code> (инструкция —{" "}
+                <code>backend/USERBOT_SETUP.md</code>).
+                {vault.owner_configured
+                  ? " Telegram Business подключён, но не готов выдавать подарки."
+                  : ""}
               </p>
             )}
             {vault.backend === "userbot" && (
@@ -259,16 +269,6 @@ export default function AdminModal({
                     ? "настроен, соединение при первой передаче"
                     : "не настроен"}
                 . Передаются только коллекционные (NFT) подарки.
-              </p>
-            )}
-            {vault.backend !== "userbot" && vault.owner_configured && !vault.connected && (
-              <p className="vault-hint">
-                Подключите бота к аккаунту-банку:
-                <ol>
-                  <li>Откройте в Telegram аккаунт, где лежат подарки.</li>
-                  <li>Настройки → Telegram Business → Чаты-боты.</li>
-                  <li>Добавьте бота и включите «Подарки» (просмотр и передача).</li>
-                </ol>
               </p>
             )}
             {vault.backend === "business" && vault.connected && !vault.ready && (
