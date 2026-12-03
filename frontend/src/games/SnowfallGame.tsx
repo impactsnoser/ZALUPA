@@ -127,7 +127,10 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
     try {
       const started = await api.startSnowfall(telegramId, betStars);
       setGame(started);
-      // Сундук в этом раунде тоже в случайной колонке.
+      // Новый раунд: кирка снова сверху, сундук — в случайной колонке.
+      setColumn(2);
+      setToolDistance(-20);
+      setFlightDistance(15);
       setChestColumn(pickColumn(column));
       onBalance(started.balance_stars, started.balance_ton);
       tg?.HapticFeedback?.impactOccurred("medium");
