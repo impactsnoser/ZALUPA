@@ -679,9 +679,9 @@ audio#secret-track { display: none; }
 .snowfall-cell.target { outline:2px solid #fff2b0; outline-offset:1px; filter:brightness(1.12); box-shadow:0 0 16px rgba(255,248,196,.55),inset 0 3px 0 rgba(255,255,255,.6); }
 .snowfall-cell.destroyed { opacity:.25; transform:scale(.84); background:linear-gradient(145deg,#789dab,#446c7a); }
 .snowfall-cell.destroyed .snowfall-block-emoji { font-size:14px; }
-.snowfall-tool { position:absolute; z-index:4; top:7px; left:50%; width:58px; height:58px; object-fit:contain; transform:translate(-50%,var(--rest-distance)); transition:transform .24s ease-out; filter:drop-shadow(0 6px 5px rgba(5,16,34,.6)); mix-blend-mode:multiply; image-rendering:pixelated; }
+.snowfall-tool { position:absolute; z-index:4; top:7px; left:var(--tool-left,50%); width:58px; height:58px; object-fit:contain; transform:translate(-50%,var(--rest-distance)); transition:transform .24s ease-out,left .24s ease-out; filter:drop-shadow(0 6px 5px rgba(5,16,34,.6)); }
 .snowfall-tool.drop { animation:snowfall-hit .72s cubic-bezier(.28,.68,.32,1) both; }
-@keyframes snowfall-hit { 0% { transform:translate(-50%,var(--tool-distance)) rotate(-35deg) scale(.82); } 18% { transform:translate(-50%,calc(var(--fall-distance) - 24px)) rotate(42deg) scale(1); } 34% { transform:translate(-50%,var(--fall-distance)) rotate(145deg) scale(1.08); } 49% { transform:translate(-50%,calc(var(--fall-distance) - 17px)) rotate(220deg) scale(.92); } 65% { transform:translate(-50%,var(--fall-distance)) rotate(300deg) scale(1.12); } 79% { transform:translate(-50%,calc(var(--fall-distance) - 9px)) rotate(332deg) scale(.96); } 100% { transform:translate(-50%,var(--fall-distance)) rotate(360deg) scale(1); } }
+@keyframes snowfall-hit { 0% { transform:translate(-50%,var(--tool-distance)) rotate(-38deg) scale(.9); } 20% { transform:translate(-50%,calc(var(--fall-distance) - 26px)) rotate(28deg) scale(1.04); } 45% { transform:translate(-50%,var(--fall-distance)) rotate(-8deg) scale(1.1); } 70% { transform:translate(-50%,calc(var(--fall-distance) - 12px)) rotate(10deg) scale(.98); } 100% { transform:translate(-50%,var(--fall-distance)) rotate(0deg) scale(1); } }
 .snowfall-field.is-falling .snowfall-cell.target { animation:block-hit .5s ease; }
 @keyframes block-hit { 25% { transform:translateX(-4px) scale(.96); filter:brightness(1.45); } 55% { transform:translateX(4px) scale(1.04); } }
 .snowfall-chest-row { position:relative; z-index:2; display:grid; grid-template-columns:repeat(5,1fr); align-items:end; gap:10px; width:min(92%,300px); margin:12px auto 0; padding:4px 0 1px; }
@@ -696,7 +696,7 @@ audio#secret-track { display: none; }
 @keyframes chest-unlock { 30% { transform:translateY(-6px) scale(1.08); filter:brightness(1.6); } 100% { transform:translateY(-1px); } }
 .snowfall-tool-info { display:grid; grid-template-columns:48px 1fr; align-items:center; gap:3px 10px; padding:10px 12px; border:1px solid rgba(143,227,255,.2); border-radius:16px; background:linear-gradient(110deg,rgba(22,67,76,.86),rgba(15,43,38,.95)); }
 .snowfall-tool-badge { grid-row:span 2; display:grid; place-items:center; width:46px; height:46px; overflow:hidden; border-radius:13px; background:#a9c8f7; }
-.snowfall-tool-badge img { width:100%; height:100%; object-fit:contain; mix-blend-mode:multiply; image-rendering:pixelated; }
+.snowfall-tool-badge svg { width:100%; height:100%; }
 .snowfall-tool-info > span:nth-child(2) { display:grid; gap:2px; }
 .snowfall-tool-info b { font-size:13px; }
 .snowfall-tool-info small { color:var(--snow-dim); font-size:10px; }
@@ -942,6 +942,24 @@ audio#secret-track { display: none; }
 .admin-chip.active { border-color: var(--foil); background: rgba(242, 184, 75, 0.16); color: var(--foil); }
 .btn.small { min-height: 34px; padding: 0 12px; border-radius: 10px; font-size: 12px; }
 .admin-entry { border-color: rgba(242, 184, 75, 0.35); }
+
+/* ============ Лента выигрышей и онлайн ============ */
+.page-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.page-title-row .page-title { margin: 18px 0 14px; }
+.online-badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 12px; border-radius: 999px;
+    border: 1px solid rgba(95, 224, 162, 0.28);
+    background: rgba(95, 224, 162, 0.1);
+    white-space: nowrap;
+}
+.online-badge small { color: var(--snow-dim); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.online-badge b { font: 700 14px var(--font-display); color: var(--good); }
+.online-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px rgba(95, 224, 162, 0.8); }
+.online-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid rgba(95, 224, 162, 0.5); animation: online-pulse 1.8s ease-out infinite; }
+@keyframes online-pulse { from { transform: scale(.6); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+.drop-art { width: 20px; height: 20px; object-fit: contain; flex: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4)); }
+.drop-emoji { font-size: 13px; line-height: 1; flex: none; }
 
 /* ============ Банк подарков ============ */
 .inventory-queue {

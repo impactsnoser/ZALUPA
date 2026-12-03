@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import MAX_LUCK, SELL_COEF, STARS_PER_TON
+import live_feed
 from craft_data import (
     CRAFT_MAX_ITEMS,
     CRAFT_MAX_MULTIPLIER,
@@ -212,6 +213,15 @@ async def open_case(
             )
         session.add(inventory_item)
         await session.flush()
+        live_feed.record_win(
+            session,
+            user_id=user.id,
+            username=user.username,
+            kind="case",
+            item_name=prize["name"],
+            value_stars=prize_stars,
+            image_url=f"/prizes/{prize['image']}",
+        )
 
     return {
         "case_id": case["id"],
@@ -686,6 +696,15 @@ async def open_mine(
                     label="Мины: выигрыш",
                     reference=f"mines:{game.id}",
                 )
+                live_feed.record_win(
+                    session,
+                    user_id=user.id,
+                    username=user.username,
+                    kind="game",
+                    item_name=f"Мины ×{round(multiplier, 2)}",
+                    value_stars=payout,
+                    emoji="💣",
+                )
                 result = _mines_state(game, user)
             else:
                 result = _mines_state(game, user)
@@ -734,6 +753,15 @@ async def cashout_mines(
             kind="mines_win",
             label="Мины: выигрыш",
             reference=f"mines:{game.id}",
+        )
+        live_feed.record_win(
+            session,
+            user_id=user.id,
+            username=user.username,
+            kind="game",
+            item_name=f"Мины ×{round(multiplier, 2)}",
+            value_stars=payout,
+            emoji="💣",
         )
         result = _mines_state(game, user)
 
@@ -1078,6 +1106,15 @@ async def rocket_cashout(
                 label="Ракетка: выигрыш",
                 reference=f"rocket:{round_.id}",
             )
+            live_feed.record_win(
+                session,
+                user_id=user.id,
+                username=user.username,
+                kind="game",
+                item_name=f"Ракетка ×{round(multiplier, 2)}",
+                value_stars=payout,
+                emoji="🚀",
+            )
             result = _round_state_dict(round_, bet)
 
         result["balance_stars"] = user.balance_stars
@@ -1343,6 +1380,11 @@ async def open_snowfall_chest(
             game.reward_emoji = "💎"
             game.reward_stars = 0
             game.inventory_id = item.id
+            live_feed.record_win(
+                session, user_id=user.id, username=user.username, kind="game",
+                item_name=gift.name, value_stars=gift.price_stars,
+                image_url=gift.image_url, emoji="💎",
+            )
         elif game.progress >= 5 and rare_gifts and roll < rare_threshold:
             gift = secrets.choice(rare_gifts)
             item = InventoryItem(user_id=user.id, gift_id=gift.id)
@@ -1353,6 +1395,11 @@ async def open_snowfall_chest(
             game.reward_emoji = "🎁"
             game.reward_stars = 0
             game.inventory_id = item.id
+            live_feed.record_win(
+                session, user_id=user.id, username=user.username, kind="game",
+                item_name=gift.name, value_stars=gift.price_stars,
+                image_url=gift.image_url, emoji="🎁",
+            )
         else:
             ratio = game.progress / max(1, game.target)
             payout = max(1, int(round(game.bet_stars * (0.12 + 0.88 * ratio) * game.return_factor)))
@@ -1365,6 +1412,10 @@ async def open_snowfall_chest(
                 session, user, amount=payout, kind="snowfall_reward",
                 label=f"Зимняя шахта: сундук ({game.progress}/{game.target})",
                 reference=f"snowfall:{game.id}",
+            )
+            live_feed.record_win(
+                session, user_id=user.id, username=user.username, kind="game",
+                item_name="Зимняя шахта", value_stars=payout, emoji="⛏️",
             )
         game.status = "opened"
         result = _snowfall_state(game, user)

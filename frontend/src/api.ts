@@ -273,6 +273,26 @@ export interface CraftPrize {
   is_nft: boolean;
 }
 
+export interface LiveWin {
+  id: number;
+  /** Настоящий ник из Telegram или «игрок», если ник скрыт. */
+  user: string;
+  /** case | craft | upgrade | game */
+  kind: string;
+  item: string;
+  value_stars: number;
+  value_ton: number;
+  image_url: string | null;
+  emoji: string | null;
+  created_at: string | null;
+}
+
+export interface OnlineStats {
+  online: number;
+  real: number;
+  bonus: number;
+}
+
 export interface CraftQuote {
   total_stars: number;
   total_ton: number;
@@ -496,6 +516,8 @@ export async function request<T>(
 
 export const api = {
   getGameSettings: () => request<GlobalGameSettings>("/api/game-settings"),
+  getOnline: () => request<OnlineStats>("/api/stats/online"),
+  getLiveFeed: (limit = 18) => request<{ wins: LiveWin[] }>(`/api/feed/live?limit=${limit}`),
   craftQuote: (telegramId: number, inventoryIds: number[]) =>
     request<CraftQuote>("/api/craft/quote", {
       method: "POST",

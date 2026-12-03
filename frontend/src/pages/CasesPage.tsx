@@ -1,28 +1,83 @@
-import { useMemo, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { api, type LiveWin } from "../api";
 import { CASES } from "../data/cases";
-import { makeLiveDrops } from "../data/mock";
-import { fmt } from "../lib/format";
+import { fmt, rarityOf } from "../lib/format";
 import { PALETTES } from "../ui/GiftBox";
 import { Ton } from "../ui/Icons";
 
-function LiveTicker() {
-  const drops = useMemo(makeLiveDrops, []);
-  const row = (suffix: string) =>
-    drops.map((d) => (
-      <span key={d.id + suffix} className="drop" data-r={d.rarity}>
-        <i />
-        <b>{d.user}</b>
-        {d.prize}
-        <Ton size={12} />
-        {fmt(d.value)}
-      </span>
-    ));
+function DropChip({ win }: { win: LiveWin }) {
+  const image = win.kind === "game" ? null : win.image_url;
   return (
-    <div className="ticker" aria-label="Последние дропы">
+    <span className="drop" data-r={rarityOf(win.value_stars / 100)}>
+      <i />
+      <b>{win.user}</b>
+      {image ? (
+        <img className="drop-art" src={image} alt="" loading="lazy" draggable={false} />
+      ) : (
+        <span className="drop-emoji">{win.emoji ?? "🎁"}</span>
+      )}
+      {win.item}
+      <Ton size={12} />
+      {fmt(win.value_ton)}
+    </span>
+  );
+}
+
+function OnlineBadge() {
+  const [online, setOnline] = useState<number | null>(null);
+  const load = useCallback(() => {
+    api.getOnline()
+      .then((stats) => setOnline(stats.online))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 15_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  return (
+    <div className="online-badge" title="Игроков в игре прямо сейчас">
+      <span className="online-dot" aria-hidden="true" />
+      <small>Онлайн</small>
+      <b>{online === null ? "…" : online}</b>
+    </div>
+  );
+}
+
+function LiveTicker() {
+  const [wins, setWins] = useState<LiveWin[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api.getLiveFeed(18)
+        .then(({ wins: rows }) => { if (alive) setWins(rows); })
+        .catch(() => {});
+    };
+    load();
+    const timer = window.setInterval(load, 15_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+
+  const row = useMemo(
+    () => (suffix: string) =>
+      wins.map((win) => <DropChip key={win.id + suffix} win={win} />),
+    [wins],
+  );
+
+  return (
+    <div className="ticker" aria-label="Последние выигрыши">
       <div className="ticker-track">
-        {row("a")}
-        <span aria-hidden="true" className="ticker-gap" />
-        {row("b")}
+        {wins.length === 0 ? (
+          <span className="drop"><i /><b>NEXORA</b>Ждём первых выигрышей<Ton size={12} />0</span>
+        ) : (
+          <>
+            {row("a")}
+            <span aria-hidden="true" className="ticker-gap" />
+            {row("b")}
+          </>
+        )}
       </div>
     </div>
   );
@@ -32,7 +87,10 @@ export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void
   return (
     <section className="page">
       <LiveTicker />
-      <h1 className="page-title">Кейсы</h1>
+      <div className="page-title-row">
+        <h1 className="page-title">Кейсы</h1>
+        <OnlineBadge />
+      </div>
       <div className="case-grid">
         {CASES.map((c) => {
           const pal = PALETTES[c.box] ?? PALETTES.ice;
@@ -65,6 +123,9 @@ export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void
           );
         })}
       </div>
+      <p className="fine">
+        Лента показывает реальные выигрыши игроков: ник из Telegram, приз и его стоимость.
+      </p>
     </section>
   );
 }

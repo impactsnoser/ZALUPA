@@ -40,6 +40,7 @@ from database import (
 from telegram_auth import get_init_data, verify_telegram_id
 import telegram_bot
 import gift_vault
+import live_feed
 from admin import router as admin_router
 from games import router as games_router
 from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton
@@ -75,6 +76,33 @@ app.include_router(wallet_router)
 app.include_router(games_router)
 app.include_router(admin_router)
 app.include_router(deploy_router)
+
+
+@app.middleware("http")
+async def track_online(request: Request, call_next):
+    """Счётчик онлайна: помечаем запросы реальных игроков."""
+    live_feed.touch_from_headers(
+        request.headers.get("X-Telegram-Init-Data"),
+        request.query_params.get("telegram_id"),
+    )
+    return await call_next(request)
+
+
+@app.get("/api/stats/online")
+async def stats_online():
+    """Сколько игроков в игре прямо сейчас (с небольшим бонусом)."""
+    online, real = live_feed.online_counts()
+    return {"online": online, "real": real, "bonus": live_feed.ONLINE_BONUS}
+
+
+@app.get("/api/feed/live")
+async def feed_live(
+    limit: int = 24,
+    session: AsyncSession = Depends(get_session),
+):
+    """Последние выигрыши: реальные ники Telegram и призы."""
+    wins = await live_feed.recent_wins(session, limit)
+    return {"wins": wins}
 
 
 class UpgradeRequest(BaseModel):
@@ -656,6 +684,15 @@ async def upgrade(
             session.add(new_item)
             await session.flush()
             new_inventory_id = new_item.id
+            live_feed.record_win(
+                session,
+                user_id=user.id,
+                username=user.username,
+                kind="upgrade",
+                item_name=target.name,
+                value_stars=target.price_stars,
+                image_url=target.image_url,
+            )
 
         session.add_all(
             [Upgrade(
@@ -820,6 +857,15 @@ async def craft_inventory(
         session.add(result_item)
         await session.flush()
         result_id = result_item.id
+        live_feed.record_win(
+            session,
+            user_id=user.id,
+            username=user.username,
+            kind="craft",
+            item_name=gift["name"],
+            value_stars=result_stars,
+            image_url=gift["image_url"],
+        )
 
     min_stars = max(1, int(round(outcomes[0][0]["ton"] * STARS_PER_TON)))
     max_stars = max(1, int(round(outcomes[-1][0]["ton"] * STARS_PER_TON)))

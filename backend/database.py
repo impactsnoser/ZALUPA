@@ -195,6 +195,25 @@ class GiftWithdrawal(Base):
     )
 
 
+class LiveWin(Base):
+    """Публичная лента последних выигрышей: реальный ник и приз."""
+
+    __tablename__ = "live_wins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    username: Mapped[str | None] = mapped_column(String, nullable=True)
+    # case (кейс) | craft (крафт) | upgrade (апгрейд) | game (мины, ракетка, шахта)
+    kind: Mapped[str] = mapped_column(String, nullable=False, default="case")
+    item_name: Mapped[str] = mapped_column(String, nullable=False)
+    value_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    emoji: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Upgrade(Base):
     __tablename__ = "upgrades"
 

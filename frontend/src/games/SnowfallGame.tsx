@@ -14,11 +14,34 @@ type Props = {
 
 const BETS = [0.5, 1, 2, 5];
 const HIT_ANIMATION_MS = 720;
+const COLUMNS = [0, 1, 2, 3, 4];
 
 function getTargetRow(state: GameState): number {
   const firstVisible = Math.max(0, Math.min(state.progress - 3, state.blocks.length - 5));
   const targetIndex = state.blocks.findIndex((block) => !block.destroyed);
   return targetIndex < 0 ? 4 : Math.max(0, Math.min(4, targetIndex - firstVisible));
+}
+
+/** Случайная колонка поля: центр, левый и правый край — каждый раз иначе. */
+function pickColumn(previous: number): number {
+  const options = COLUMNS.filter((column) => column !== previous);
+  return options[Math.floor(Math.random() * options.length)];
+}
+
+/** Кирка рисуется вектором: никаких тяжёлых gif и чёрных пятен. */
+function PickaxeArt({ className }: { className: string }) {
+  return (
+    <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
+      <g stroke="#2a4a63" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M22 44 44 20" stroke="#8a6a45" strokeWidth="7" />
+        <path d="M20 46 24 42" stroke="#5c4227" strokeWidth="7" />
+        <path d="M40 14h16v8" stroke="#cfd8e3" strokeWidth="8" />
+        <path d="M46 10v18" stroke="#cfd8e3" strokeWidth="8" />
+        <path d="M34 20 46 10" stroke="#e6edf5" strokeWidth="6" />
+      </g>
+      <circle cx="20" cy="46" r="5" fill="#7d95a8" stroke="#2a4a63" strokeWidth="2" />
+    </svg>
+  );
 }
 
 export default function SnowfallGame({ balance, starsPerTon, onBalance, onChanged, onDeposit }: Props) {
@@ -32,6 +55,9 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  // Колонка текущего удара и колонка сундука — случайные, но не повторяют прошлый удар.
+  const [column, setColumn] = useState(2);
+  const [chestColumn, setChestColumn] = useState(2);
   const telegramId = getTelegramId();
   const betStars = Number.isFinite(bet) && bet >= 0.01 && bet <= 100_000 ? Math.max(1, Math.round(bet * starsPerTon)) : 0;
 
@@ -56,6 +82,8 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
     "--tool-distance": `${toolDistance}px`,
     "--fall-distance": `${flightDistance}px`,
     "--rest-distance": game ? `${toolDistance}px` : "-20px",
+    // Позиция кирки по горизонтали = выбранная колонка поля.
+    "--tool-left": `${((column + 0.5) * 100) / COLUMNS.length}%`,
   } as CSSProperties;
 
   function updateBet(value: number) {
@@ -64,6 +92,8 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
   }
 
   async function animateHit(activeGame: GameState) {
+    // Каждый удар бьёт из новой точки: левый край, правый, центр.
+    setColumn((current) => pickColumn(current));
     const fromRow = getTargetRow(activeGame);
     const block = activeGame.blocks.find((item) => !item.destroyed);
     const destinationRow = Math.min(4, fromRow + (block && block.hp <= 1 ? 1 : 0));
@@ -97,6 +127,8 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
     try {
       const started = await api.startSnowfall(telegramId, betStars);
       setGame(started);
+      // Сундук в этом раунде тоже в случайной колонке.
+      setChestColumn(pickColumn(column));
       onBalance(started.balance_stars, started.balance_ton);
       tg?.HapticFeedback?.impactOccurred("medium");
       void onChanged();
@@ -147,12 +179,12 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
       </div>
 
       <div className={`snowfall-field ${falling ? "is-falling" : ""} ${game?.status === "chest" ? "has-chest" : ""}`}>
-        {game && game.status !== "opened" && <img className={`snowfall-tool ${falling ? "drop" : ""}`} style={fallStyle} src="/snowfall/pickaxe.gif" alt="" aria-hidden="true" />}
+        {game && game.status !== "opened" && <PickaxeArt className={`snowfall-tool ${falling ? "drop" : ""}`} />}
         <div className="snowfall-board" aria-label="Поле ледяных блоков">
           {Array.from({ length: 25 }, (_, cellIndex) => {
             const row = Math.floor(cellIndex / 5);
             const col = cellIndex % 5;
-            const block = col === 2 ? visibleBlocks[row] : null;
+            const block = col === column ? visibleBlocks[row] : null;
             const isTarget = Boolean(block && !block.destroyed && block.index === game?.progress);
             return (
               <div key={`${cellIndex}-${block?.index ?? "ice"}`} className={`snowfall-cell ${block ? `block-${block.kind}` : "block-decor"} ${block?.destroyed ? "destroyed" : ""} ${isTarget ? "target" : ""}`}>
@@ -166,8 +198,8 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
         </div>
         <div className={`snowfall-chest-row ${game?.status === "chest" ? "ready" : ""} ${opening ? "opening" : ""} ${game?.status === "opened" ? "opened" : ""}`} aria-label="Сундуки с наградами">
           {Array.from({ length: 5 }, (_, index) => {
-            const isOpen = game?.status === "opened" && index === 2;
-            const isOpening = opening && index === 2;
+            const isOpen = game?.status === "opened" && index === chestColumn;
+            const isOpening = opening && index === chestColumn;
             return <span key={index} className={`snowfall-chest ${isOpen ? "open" : ""}`} aria-hidden="true"><i>{isOpen ? "✨" : isOpening ? "🔓" : "🔒"}</i></span>;
           })}
         </div>
@@ -185,7 +217,7 @@ export default function SnowfallGame({ balance, starsPerTon, onBalance, onChange
         <div className="snowfall-chest-copy"><b>Сундук найден!</b><small>Открывай и забирай награду раунда</small></div>
       ) : game?.status === "active" ? (
         <div className="snowfall-tool-info">
-          <span className="snowfall-tool-badge"><img src="/snowfall/pickaxe.gif" alt="" /></span>
+          <span className="snowfall-tool-badge"><PickaxeArt className="snowfall-badge-art" /></span>
           <span><b>{game.tool.name}</b><small>{game.tool.rarity} · ставка {fmt(game.bet_ton)} TON · прочность {game.tool.durability}/{game.tool.max_durability}</small></span>
           <div className="snowfall-durability"><i style={{ width: `${toolPercent}%` }} /></div>
         </div>
