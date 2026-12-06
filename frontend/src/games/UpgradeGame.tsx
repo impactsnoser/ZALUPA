@@ -65,7 +65,7 @@ function GiftArt({ name, imageUrl, className }: { name: string; imageUrl: string
   return <span className={className}>{EMOJI[name] ?? "🎁"}</span>;
 }
 
-export default function UpgradeGame() {
+export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const telegramId = useMemo(() => getTelegramId(), []);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [gifts, setGifts] = useState<Gift[]>([]);
@@ -125,7 +125,9 @@ export default function UpgradeGame() {
   }
 
   const fromItems = user?.inventory.filter((item) => fromIds.includes(item.inventory_id)) ?? [];
+  const tonRate = starsPerTon ?? 100;
   const fromValue = fromItems.reduce((sum, item) => sum + item.price_stars, 0);
+  const fromValueTon = fromValue / tonRate;
   const firstFromItem = fromItems[0] ?? null;
   const toGift = fromItems.length > 0 && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
   const mysteryTargets = gifts.filter((gift) => gift.is_nft);
@@ -192,7 +194,7 @@ export default function UpgradeGame() {
         <>
           <GiftArt className="slot-art" name={name} imageUrl={imageUrl} />
           <b>{name}</b>
-          <em>⭐ {price}</em>
+          <em>{price != null ? fmt(price / tonRate) : "—"} TON</em>
         </>
       ) : (
         <>
@@ -280,7 +282,7 @@ export default function UpgradeGame() {
               <>
                 <GiftArt className="slot-art" name={result.reward.name} imageUrl={result.reward.image_url} />
                 <b>{result.reward.name}</b>
-                <em>⭐ {fmt(result.reward.price_stars)}</em>
+                <em>{fmt(result.reward.price_stars / tonRate)} TON</em>
               </>
             ) : (
               <>
@@ -302,7 +304,7 @@ export default function UpgradeGame() {
             </div>
             <b>{fmt(pct)}%</b>
           </div>
-          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ⭐ ${fmt(fromValue)}.`} При неудаче все выбранные подарки сгорят.</small>
+          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ${fmt(fromValueTon)} TON.`} При неудаче все выбранные подарки сгорят.</small>
         </>
       )}
 
@@ -311,7 +313,7 @@ export default function UpgradeGame() {
           <small>ТВОЙ NFT</small>
           <GiftArt className="mystery-win-art" name={result.reward.name} imageUrl={result.reward.image_url} />
           <b>{result.reward.name}</b>
-          <em>⭐ {fmt(result.reward.price_stars)}</em>
+          <em>{fmt(result.reward.price_stars / tonRate)} TON</em>
         </div>
       )}
 
@@ -339,7 +341,7 @@ export default function UpgradeGame() {
         <Sheet title={picker === "from" ? "Твой инвентарь" : "Каталог, только дороже"} onClose={() => setPicker(null)}>
           {picker === "from" && (
             <p className="fine upg-pick-summary">
-              Выбрано {fromItems.length} из 6 · общая ставка: ⭐ {fmt(fromValue)}
+              Выбрано {fromItems.length} из 6 · общая ставка: {fmt(fromValueTon)} TON
             </p>
           )}
           <div className="pick-tools">
@@ -384,7 +386,7 @@ export default function UpgradeGame() {
                   >
                     <GiftArt className="pick-art" name={it.name} imageUrl={it.imageUrl} />
                     <b>{it.name}</b>
-                    <em>⭐ {it.price}</em>
+                    <em>{fmt(it.price / tonRate)} TON</em>
                   </button>
                 ))}
               </div>

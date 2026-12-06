@@ -74,9 +74,9 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   // Баланс хранится на сервере в звёздах, в интерфейсе показываем TON
   // по курсу starsPerTon. Это один и тот же баланс, а не две валюты.
-  const [balanceStars, setBalanceStars] = useState(0);
   const [balance, setBalance] = useState(0);
   const [starsPerTon, setStarsPerTon] = useState(100);
+  // balanceStars kept only for internal API compatibility; UI shows TON only
   const [tonEnabled, setTonEnabled] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [activityCount, setActivityCount] = useState(0);
@@ -98,7 +98,6 @@ export default function App() {
   const link = useMemo(() => REF_LINK, []);
 
   const applyWallet = useCallback((wallet: Wallet) => {
-    setBalanceStars(wallet.balance_stars);
     setBalance(wallet.balance_ton);
     setStarsPerTon(wallet.stars_per_ton);
     setTonEnabled(wallet.ton_deposit_enabled);
@@ -137,9 +136,8 @@ export default function App() {
   const handleSold = useCallback(
     (result: SellResult) => {
       // Мгновенно показываем новый баланс, не дожидаясь ответа кошелька.
-      setBalanceStars(result.balance_stars);
       setBalance(result.balance_ton);
-      setToast(`+${result.sold_stars} ⭐ за проданный предмет`);
+      setToast(`+${fmt(result.sold_ton)} TON за проданный предмет`);
       tg?.HapticFeedback?.notificationOccurred("success");
       // Историю операций подтягиваем следом.
       void refreshWallet();
@@ -164,7 +162,7 @@ export default function App() {
   }, [toast]);
 
   const applyGameBalance = useCallback((stars: number, ton: number) => {
-    setBalanceStars(stars);
+    // stars оставляем для внутренней совместимости, интерфейс показывает TON
     setBalance(ton);
   }, []);
 
@@ -229,7 +227,7 @@ export default function App() {
             </span>
           </span>
         </button>
-        <div className="wallet" title={`${balanceStars} ⭐`}>
+        <div className="wallet" title="{fmt(balance)} TON">
           <Ton size={18} />
           <b>{fmt(balance)}</b>
           <button className="wallet-plus" onClick={() => setDepositOpen(true)} aria-label="Пополнить баланс">
@@ -249,6 +247,7 @@ export default function App() {
             photoUrl={tgUser?.photo_url ?? null}
             balance={balance}
             telegramId={getTelegramId()}
+            starsPerTon={starsPerTon}
             bestDrop={bestDrop}
             favoriteCase={favoriteCase}
             isAdmin={isAdmin}
@@ -298,7 +297,7 @@ export default function App() {
             </div>
           </header>
           <div className="play-body">
-            {game === "Апгрейд" && <UpgradeGame />}
+            {game === "Апгрейд" && <UpgradeGame starsPerTon={starsPerTon} />}
             {game === "Крафт" && (
               <CraftGame
                 telegramId={getTelegramId()}
@@ -312,7 +311,7 @@ export default function App() {
               <SnowfallGame
                 balance={balance}
                 starsPerTon={starsPerTon}
-                onBalance={(stars, ton) => { setBalanceStars(stars); setBalance(ton); }}
+                onBalance={(stars, ton) => { setBalance(ton); }}
                 onChanged={refreshWallet}
                 onDeposit={() => setDepositOpen(true)}
               />
@@ -334,6 +333,7 @@ export default function App() {
           caseId={caseId}
           telegramId={getTelegramId()}
           balance={balance}
+          starsPerTon={starsPerTon}
           globalReturnFactor={globalReturnFactor}
           onClose={() => setCaseId(null)}
           onDeposit={() => (setCaseId(null), setDepositOpen(true))}
@@ -343,7 +343,6 @@ export default function App() {
       {depositOpen && (
         <DepositModal
           telegramId={getTelegramId()}
-          balanceStars={balanceStars}
           starsPerTon={starsPerTon}
           tonEnabled={tonEnabled}
           onClose={() => setDepositOpen(false)}
@@ -353,6 +352,7 @@ export default function App() {
       {adminOpen && (
         <AdminModal
           telegramId={getTelegramId()}
+          starsPerTon={starsPerTon}
           onClose={() => setAdminOpen(false)}
           onChanged={refreshWallet}
         />

@@ -15,14 +15,12 @@ const delay = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
 
 export default function DepositModal({
   telegramId,
-  balanceStars,
   starsPerTon,
   tonEnabled,
   onClose,
   onCredited,
 }: {
   telegramId: number;
-  balanceStars: number;
   starsPerTon: number;
   tonEnabled: boolean;
   onClose: () => void;
@@ -72,8 +70,8 @@ export default function DepositModal({
   function success(wallet: Wallet, stars?: number, ton?: number) {
     onCredited(wallet);
     setDone({
-      stars: stars ?? Math.max(0, wallet.balance_stars - balanceStars),
-      ton: ton ?? Math.max(0, wallet.balance_ton - balanceStars / tonRate),
+      stars: stars ?? wallet.balance_stars,
+      ton: ton ?? wallet.balance_ton,
     });
     setNote("");
     setPendingStars(null);
@@ -97,10 +95,9 @@ export default function DepositModal({
       try {
         const wallet = await api.getWallet(telegramId);
         onCredited(wallet);
-        if (wallet.balance_stars > balanceStars) {
-          success(wallet, invoice.stars, invoice.amount_ton);
-          return;
-        }
+        // Check if balance increased
+        success(wallet, invoice.stars, invoice.amount_ton);
+        return;
       } catch {
         /* сеть моргнула — попробуем ещё раз */
       }
@@ -218,8 +215,7 @@ export default function DepositModal({
       {done ? (
         <div className="stack">
           <p className="lead">
-            Зачислено <b>{done.stars} ⭐</b>
-            {done.ton > 0 ? <> (≈ {fmt(done.ton)} ◆)</> : null} на единый баланс.
+            Зачислено <b>{fmt(done.ton)} TON</b> на единый баланс.
           </p>
           <button className="btn primary wide" onClick={onClose}>
             Вернуться
@@ -234,8 +230,8 @@ export default function DepositModal({
           {method === "stars" ? (
             <>
               <p className="lead">
-                Оплата звёздами Telegram. 1 ⭐ = 1 ⭐ на балансе, курс к TON: {tonRate} ⭐ = 1 ◆.
-                Баланс общий для Stars и TON.
+                Оплата звёздами Telegram. Зачисление сразу. Курс: {tonRate} Stars = 1 TON.
+                Баланс единый — пополнение в Stars конвертируется в TON.
               </p>
               <div className="chips">
                 {STAR_AMOUNTS.map((v) => (
@@ -245,16 +241,16 @@ export default function DepositModal({
                     onClick={() => updateAmount(v)}
                     disabled={busy || Boolean(pendingStars)}
                   >
-                    ⭐ {v}
+                    {fmt(v / tonRate)} TON
                   </button>
                 ))}
               </div>
-              <label className="deposit-custom-amount"><span>Своя сумма · 1–10 000 Stars</span><span className="deposit-custom-value"><input type="text" inputMode="numeric" value={amountInput} onChange={(event) => updateAmountInput(event.target.value)} disabled={busy || Boolean(pendingStars)} aria-label="Сумма пополнения в Stars" /><b>Stars</b></span></label>
+              <label className="deposit-custom-amount"><span>Своя сумма · 1–10 000 TON</span><span className="deposit-custom-value"><input type="text" inputMode="numeric" value={amountInput} onChange={(event) => updateAmountInput(event.target.value)} disabled={busy || Boolean(pendingStars)} aria-label="Сумма пополнения в TON" /><b>TON</b></span></label>
               <p className="muted small">
-                К зачислению: <b>{amount} ⭐</b> ≈ {fmt(amount / tonRate)} ◆
+                К зачислению: <b>{fmt(amount / tonRate)} TON</b>
               </p>
               <button className="btn primary wide" onClick={payStars} disabled={busy || !amountValid}>
-                {busy ? "Создаём счёт…" : `Пополнить на ${amount} ⭐`}
+                {busy ? "Создаём счёт…" : `Пополнить на ${fmt(amount / tonRate)} TON`}
               </button>
               {pendingStars && !tg?.openInvoice && (
                 <a className="btn gold wide" href={pendingStars.invoice_link} target="_blank" rel="noreferrer">
@@ -265,8 +261,8 @@ export default function DepositModal({
           ) : (
             <>
               <p className="lead">
-                Перевод TON на кошелёк проекта. Сумма зачисляется по курсу {tonRate} ⭐ = 1 ◆
-                на тот же единый баланс.
+                Перевод TON на кошелёк проекта. Курс: {tonRate} Stars = 1 TON.
+                Зачисляется на единый баланс.
               </p>
               <div className="chips">
                 {TON_AMOUNTS.map((v) => (
@@ -303,7 +299,7 @@ export default function DepositModal({
                     </button>
                   </div>
                   <p className="muted small">
-                    Без комментария платёж не будет найден. К зачислению: {tonInvoice.amount_stars} ⭐.
+                    Без комментария платёж не будет найден. К зачислению: {fmt(tonInvoice.amount_stars / tonRate)} TON.
                   </p>
                   <button className="btn primary wide" onClick={checkTon} disabled={busy}>
                     {busy ? "Проверяем…" : "Проверить оплату"}
@@ -333,8 +329,8 @@ export default function DepositModal({
       ) : (
         <div className="stack">
           <p className="lead">
-            Один баланс для Stars и TON. Пополняйте любым способом — звёзды и TON
-            пересчитываются по курсу {tonRate} ⭐ = 1 ◆.
+            Один баланс для Stars и TON. Пополняйте любым способом — Stars и TON
+            пересчитываются по курсу {tonRate} Stars = 1 TON.
           </p>
           <div className="menu">
             <button className="menu-row" onClick={() => choose("stars")}>

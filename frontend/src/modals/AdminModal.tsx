@@ -13,10 +13,12 @@ function luckLabel(value: number) {
 
 export default function AdminModal({
   telegramId,
+  starsPerTon,
   onClose,
   onChanged,
 }: {
   telegramId: number;
+  starsPerTon?: number;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -159,8 +161,9 @@ export default function AdminModal({
       const result = await api.addBalance(telegramId, user.telegram_id, amount);
       patchUser(result.user);
       setAmounts((cur) => ({ ...cur, [user.telegram_id]: "" }));
+      const rate = starsPerTon ?? 100;
       setNote(
-        `${user.username ? `@${user.username}` : user.telegram_id}: зачислено ${amount} ⭐`,
+        `${user.username ? `@${user.username}` : user.telegram_id}: зачислено ${fmt(amount / rate)} TON`,
       );
       if (user.telegram_id === telegramId) onChanged();
     } catch (err) {
@@ -365,7 +368,7 @@ export default function AdminModal({
                   <div className="admin-user-head">
                     <b>{user.username ? `@${user.username}` : "Без username"}</b>
                     <small>
-                      ID {user.telegram_id} · {fmt(user.balance_stars)} ⭐
+                      ID {user.telegram_id} · {fmt(user.balance_stars / (starsPerTon ?? 100))} TON
                     </small>
                     {user.is_root && <span className="admin-tag">владелец</span>}
                     {user.is_admin && !user.is_root && <span className="admin-tag">админ</span>}
@@ -432,7 +435,7 @@ export default function AdminModal({
                       <input
                         className="admin-input small"
                         inputMode="numeric"
-                        placeholder="Сумма ⭐"
+                        placeholder="Сумма TON"
                         value={amounts[user.telegram_id] ?? ""}
                         onChange={(event) =>
                           setAmounts((cur) => ({

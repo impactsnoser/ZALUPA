@@ -108,6 +108,7 @@ export default function ProfilePage({
   photoUrl,
   balance,
   telegramId,
+  starsPerTon,
   bestDrop,
   favoriteCase,
   isAdmin,
@@ -122,6 +123,7 @@ export default function ProfilePage({
   photoUrl: string | null;
   balance: number;
   telegramId: number;
+  starsPerTon: number;
   bestDrop: BestDrop | null;
   favoriteCase: FavoriteCase | null;
   isAdmin: boolean;
@@ -193,7 +195,8 @@ export default function ProfilePage({
 
   // Лучший дроп берём из истории побед, а если её ещё нет — из инвентаря.
   const drop = bestDrop ?? inventoryBest;
-  const dropStars = bestDrop ? bestDrop.value_stars : inventoryBest ? inventoryBest.price_stars : null;
+  const tonRate = starsPerTon > 0 ? starsPerTon : 100;
+  const dropTon = bestDrop ? bestDrop.value_ton : inventoryBest ? inventoryBest.price_stars / tonRate : null;
   const favPalette = favoriteCase ? PALETTES[favoriteCase.box] ?? PALETTES.ice : PALETTES.ice;
 
   const visibleInventory = useMemo(() => {
@@ -339,9 +342,9 @@ export default function ProfilePage({
               <BadgeArtwork item={drop} />
             </span>
             <b>
-              {dropStars !== null ? (
+              {dropTon !== null ? (
                 <>
-                  {dropStars} ⭐
+                  {fmt(dropTon)} TON
                 </>
               ) : (
                 "—"
@@ -472,7 +475,7 @@ export default function ProfilePage({
                       </div>
                       <div className="inventory-card-info">
                         <div className="inventory-name" title={item.name}>{item.name}</div>
-                        <div className="inventory-value">{item.price_stars} ⭐</div>
+                        <div className="inventory-value">{fmt(item.price_stars / tonRate)} TON</div>
                         {queued && <span className="inventory-queue">В очереди на вывод</span>}
                         {withdrawal?.status === "failed" && (
                           <span className="inventory-queue bad">Ошибка вывода: {withdrawal.detail ?? "попробуйте снова"}</span>

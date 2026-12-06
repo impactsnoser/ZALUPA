@@ -91,6 +91,7 @@ export default function CaseModal({
   caseId,
   telegramId,
   balance,
+  starsPerTon,
   globalReturnFactor,
   onClose,
   onDeposit,
@@ -99,12 +100,14 @@ export default function CaseModal({
   caseId: string;
   telegramId: number;
   balance: number;
+  starsPerTon: number;
   globalReturnFactor: number;
   onClose: () => void;
   onDeposit: () => void;
   onCredited: () => void;
 }) {
   const def = getCase(caseId)!;
+  const tonRate = starsPerTon > 0 ? starsPerTon : 100;
   const sorted = useMemo(() => [...def.prizes].sort((a, b) => b.value - a.value), [def]);
   const viewport = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLElement>(null);
@@ -135,7 +138,8 @@ export default function CaseModal({
   const [bulkSpinning, setBulkSpinning] = useState(false);
   const [openedInventoryId, setOpenedInventoryId] = useState<number | null>(null);
   const [sellValueStars, setSellValueStars] = useState(0);
-  const [soldStars, setSoldStars] = useState<number | null>(null);
+  const [soldTon, setSoldTon] = useState<number | null>(null);
+  // sellValueStars хранится для обратной совместимости с API, интерфейс показывает TON
   const [prizeAction, setPrizeAction] = useState<"pending" | "kept" | "sold">("pending");
   const [sellPrizeBusy, setSellPrizeBusy] = useState(false);
 
@@ -176,7 +180,7 @@ export default function CaseModal({
     setBusy(true);
     setBulk([]);
     setOpenedInventoryId(null);
-    setSoldStars(null);
+    setSoldTon(null);
     setPrizeAction("pending");
 
     // Результат считает сервер: он же списывает ставку и кладёт предмет
@@ -193,11 +197,12 @@ export default function CaseModal({
     const won = result.prize;
     setOpenedInventoryId(result.inventory_id);
     setSellValueStars(result.sell_value_stars);
+    // Прогрессивно считаем TON из stars, чтобы sofort показывать сумму.
+    // starsPerTon придет из App.tsx.
     const next = Array.from({ length: REEL_LEN }, (_, i) =>
       i === WIN_AT ? won : sorted[Math.floor(Math.random() * sorted.length)],
     );
     setPrize(null);
-    setPrizeStars(result.prize_stars);
     setPhase("spinning");
     setActiveSlot(WIN_AT);
     tg?.HapticFeedback?.impactOccurred("medium");
@@ -216,6 +221,7 @@ export default function CaseModal({
     );
     window.setTimeout(() => {
       setPrize(won);
+      setPrizeStars(won.value);
       setPhase("done");
       setBusy(false);
       const wonIndex = sorted.findIndex((item) => item.id === won.id);
@@ -282,7 +288,7 @@ export default function CaseModal({
     setError(null);
     try {
       const result: SellResult = await api.sellInventoryItem(telegramId, openedInventoryId);
-      setSoldStars(result.sold_stars);
+      setSoldTon(result.sold_ton);
       setPrizeAction("sold");
       void onCredited();
     } catch (err) {
@@ -407,10 +413,10 @@ export default function CaseModal({
             </span>
             <small>
               {prizeAction === "sold"
-                ? `Продано за ${soldStars ?? sellValueStars} ⭐. Баланс обновлён.`
+                ? `Продано за ${fmt(soldTon ?? sellValueStars / tonRate)} TON. Баланс обновлён.`
                 : prizeAction === "kept"
-                  ? `≈ ${prizeStars} ⭐. Подарок оставлен в инвентаре.`
-                  : `≈ ${prizeStars} ⭐. Выбери: оставить подарок или продать сразу.`}
+                  ? `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Подарок оставлен в инвентаре.`
+                  : `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Выбери: оставить подарок или продать сразу.`}
             </small>
           </>
         ) : (
@@ -426,7 +432,7 @@ export default function CaseModal({
             Оставить в инвентаре
           </button>
           <button className="case-prize-action sell" onClick={sellOpenedPrize} disabled={sellPrizeBusy}>
-            {sellPrizeBusy ? "Продаём…" : `Продать за ${fmt(sellValueStars)} ⭐`}
+            {sellPrizeBusy ? "Продаём…" : `Продать за ${fmt(sellValueStars / tonRate)} TON`}
           </button>
         </div>
       )}
