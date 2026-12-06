@@ -217,7 +217,8 @@ async def open_case(
         await session.flush()
 
         # Резервируем NFT-подарок в банке при выигрыше (если требуется).
-        # Нельзя обещать игроку подарка, которого физически нет в банке.
+        # Подарок всё равно остаётся в инвентаре: если его сейчас нет в банке,
+        # игрок сможет продать его или дождаться пополнения стока.
         if VAULT_RESERVE_REQUIRED:
             catalog_gift = await session.scalar(
                 select(Gift).where(
@@ -228,41 +229,10 @@ async def open_case(
                 vault_gift = await gift_vault.reserve_gift(
                     session, user.id, prize["name"]
                 )
-                if vault_gift is None:
-                    # Нет в банке — возвращаем ставку, забираем предмет обратно.
-                    user.balance_stars += bet_stars
-                    _add_transaction(
-                        session,
-                        user,
-                        amount=bet_stars,
-                        kind="case_refund",
-                        label=f"Возврат: нет подарка в банке «{prize['name']}»",
+                if vault_gift is not None:
+                    await gift_vault.bind_gift_to_inventory(
+                        session, vault_gift, inventory_item.id
                     )
-                    await session.delete(inventory_item)
-                    await session.flush()
-                    return {
-                        "case_id": case["id"],
-                        "case_title": case["title"],
-                        "prize": prize,
-                        "bet_stars": bet_stars,
-                        "bet_ton": stars_to_ton(bet_stars),
-                        "prize_stars": prize_stars,
-                        "sell_value_stars": max(
-                            1, int(round(prize_stars * SELL_COEF))
-                        ),
-                        "prize_ton": stars_to_ton(prize_stars),
-                        "balance_stars": user.balance_stars,
-                        "balance_ton": stars_to_ton(user.balance_stars),
-                        "inventory_added": False,
-                        "inventory_id": None,
-                        "error": (
-                            "Этот подарок временно недоступен в банке. "
-                            "Ставка возвращена."
-                        ),
-                    }
-                await gift_vault.bind_gift_to_inventory(
-                    session, vault_gift, inventory_item.id
-                )
 
         live_feed.record_win(
             session,
@@ -1427,40 +1397,22 @@ async def open_snowfall_chest(
             session.add(item)
             await session.flush()
 
-            # Резервируем NFT-подарок в банке (если требуется).
+            # Резервируем NFT-подарок в банке (если требуется). Если его там
+            # нет, предмет всё равно остаётся в инвентаре — позже его можно
+            # вывести, когда сток пополнится, или продать за звёзды.
             if VAULT_RESERVE_REQUIRED and gift.is_nft:
                 vault_gift = await gift_vault.reserve_gift(
                     session, user.id, gift.name
                 )
-                if vault_gift is None:
-                    # Нет в банке — забираем предмет, начисляем звёзды вместо NFT.
-                    await session.delete(item)
-                    game.reward_kind = "stars"
-                    game.reward_name = "Звёзды (заменено)"
-                    game.reward_emoji = "⭐"
-                    game.reward_stars = gift.price_stars
-                    game.inventory_id = None
-                    user.balance_stars += gift.price_stars
-                    _add_transaction(
-                        session, user, amount=gift.price_stars,
-                        kind="snowfall_nft_unavailable",
-                        label=f"NFT недоступен в банке, начислено вместо {gift.name}",
-                    )
-                else:
+                if vault_gift is not None:
                     await gift_vault.bind_gift_to_inventory(
                         session, vault_gift, item.id
                     )
-                    game.reward_kind = "nft"
-                    game.reward_name = gift.name
-                    game.reward_emoji = "💎"
-                    game.reward_stars = 0
-                    game.inventory_id = item.id
-            else:
-                game.reward_kind = "nft"
-                game.reward_name = gift.name
-                game.reward_emoji = "💎"
-                game.reward_stars = 0
-                game.inventory_id = item.id
+            game.reward_kind = "nft"
+            game.reward_name = gift.name
+            game.reward_emoji = "💎"
+            game.reward_stars = 0
+            game.inventory_id = item.id
 
             live_feed.record_win(
                 session, user_id=user.id, username=user.username, kind="game",

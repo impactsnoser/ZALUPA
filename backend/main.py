@@ -793,24 +793,12 @@ async def upgrade(
             new_inventory_id = new_item.id
 
             # Резервируем NFT-подарок в банке при апгрейде (если требуется).
+            # Подарок остаётся в инвентаре даже при пустом банке.
             if VAULT_RESERVE_REQUIRED and target.is_nft:
                 vault_gift = await gift_vault.reserve_gift(
                     session, user.id, target.name
                 )
-                if vault_gift is None:
-                    # Нет в банке — удаляем результат, возвращаем звёзды за сгоревшие предметы.
-                    await session.delete(new_item)
-                    user.balance_stars += from_price
-                    _add_transaction(
-                        session,
-                        user,
-                        amount=from_price,
-                        kind="upgrade_refund",
-                        label=f"Возврат: нет подарка в банке «{target.name}»",
-                    )
-                    await session.flush()
-                    new_inventory_id = None
-                else:
+                if vault_gift is not None:
                     await gift_vault.bind_gift_to_inventory(
                         session, vault_gift, new_item.id
                     )
@@ -1009,39 +997,10 @@ async def craft_inventory(
                 vault_gift = await gift_vault.reserve_gift(
                     session, user.id, result_name
                 )
-                if vault_gift is None:
-                    # Нет в банке — удаляем результат, возвращаем звёзды за сгоревшие предметы.
-                    await session.delete(result_item)
-                    user.balance_stars += total_stars
-                    _add_transaction(
-                        session,
-                        user,
-                        amount=total_stars,
-                        kind="craft_refund",
-                        label=f"Возврат: нет подарка в банке «{result_name}»",
+                if vault_gift is not None:
+                    await gift_vault.bind_gift_to_inventory(
+                        session, vault_gift, result_item.id
                     )
-                    await session.flush()
-                    return {
-                        "consumed_count": len(items),
-                        "total_stars": total_stars,
-                        "total_ton": stars_to_ton(total_stars),
-                        "min_stars": min_stars,
-                        "min_ton": stars_to_ton(min_stars),
-                        "max_stars": max_stars,
-                        "max_ton": stars_to_ton(max_stars),
-                        "multiplier": round(result_stars / total_stars, 4),
-                        "chance": chance,
-                        "better": result_stars > total_stars,
-                        "same": result_stars == total_stars,
-                        "result": None,
-                        "error": (
-                            "Этот подарок временно недоступен в банке. "
-                            "Ставка возвращена."
-                        ),
-                    }
-                await gift_vault.bind_gift_to_inventory(
-                    session, vault_gift, result_item.id
-                )
 
         live_feed.record_win(
             session,
