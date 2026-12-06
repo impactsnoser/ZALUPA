@@ -79,7 +79,6 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const [rotation, setRotation] = useState(0);
   const [result, setResult] = useState<UpgradeResult | null>(null);
   const [error, setError] = useState("");
-  const [starterLoading, setStarterLoading] = useState(false);
   const [returnFactor, setReturnFactor] = useState(0.8);
 
   const load = useCallback(async () => {
@@ -109,20 +108,6 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   useEffect(() => {
     void api.getGameSettings().then((settings) => setReturnFactor(settings.global_return_factor)).catch(() => setReturnFactor(0.8));
   }, []);
-
-  async function claimStarter() {
-    if (starterLoading) return;
-    setStarterLoading(true);
-    setError("");
-    try {
-      await api.claimStarter(telegramId);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось получить подарок");
-    } finally {
-      setStarterLoading(false);
-    }
-  }
 
   const fromItems = user?.inventory.filter((item) => fromIds.includes(item.inventory_id)) ?? [];
   const tonRate = starsPerTon ?? 100;
@@ -325,12 +310,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
 
       {error && <p className="notice bad">{error}</p>}
       {user && user.inventory.length === 0 && (
-        <div className="notice">
-          <p>Инвентарь пуст — улучшать нечего.</p>
-          <button className="btn primary wide" onClick={claimStarter} disabled={starterLoading}>
-            {starterLoading ? "Выдаём…" : "Получить стартовый подарок"}
-          </button>
-        </div>
+        <p className="notice">Инвентарь пуст — улучшать нечего. Пополните баланс и откройте кейс, чтобы получить подарки.</p>
       )}
 
       <button className={`btn primary wide upg-cta${mode === "mystery" ? " mystery-cta" : ""}`} onClick={upgrade} disabled={!canUpgrade || rolling}>

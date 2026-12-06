@@ -420,15 +420,6 @@ export interface RegisterResult {
   created: boolean;
 }
 
-export interface StarterResult {
-  inventory_id: number;
-  gift_id: number;
-  name: string;
-  price_stars: number;
-  image_url: string | null;
-  is_nft: boolean;
-}
-
 export interface BattleCase {
   id: string;
   title: string;
@@ -576,11 +567,6 @@ export const api = {
     request<RegisterResult>("/api/register", {
       method: "POST",
       body: JSON.stringify({ telegram_id: telegramId, username }),
-    }),
-  claimStarter: (telegramId: number) =>
-    request<StarterResult>("/api/starter", {
-      method: "POST",
-      body: JSON.stringify({ telegram_id: telegramId }),
     }),
   upgrade: (body: { telegram_id: number; inventory_ids: number[]; target_gift_id?: number; mystery?: boolean }) => {
     const form = new URLSearchParams({

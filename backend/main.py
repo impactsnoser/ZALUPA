@@ -133,10 +133,6 @@ class CraftRequest(BaseModel):
     )
 
 
-class StarterRequest(BaseModel):
-    telegram_id: int
-
-
 def _gift_dict(gift: Gift) -> dict:
     return {
         "id": gift.id,
@@ -183,26 +179,6 @@ async def _nft_gift_names(session: AsyncSession) -> set[str]:
 
 async def _cheapest_gift(session: AsyncSession) -> Gift | None:
     return await session.scalar(select(Gift).order_by(Gift.price_stars.asc()).limit(1))
-
-
-async def _grant_starter(session: AsyncSession, user_id: int) -> dict | None:
-    """Кладёт самый дешёвый подарок в инвентарь и возвращает его описание."""
-    gift = await _cheapest_gift(session)
-    if gift is None:
-        return None
-
-    item = InventoryItem(user_id=user_id, gift_id=gift.id)
-    session.add(item)
-    await session.flush()
-
-    return {
-        "inventory_id": item.id,
-        "gift_id": gift.id,
-        "name": gift.name,
-        "price_stars": gift.price_stars,
-        "image_url": gift.image_url,
-        "is_nft": bool(gift.is_nft),
-    }
 
 
 @app.get("/api/health")
@@ -325,7 +301,6 @@ async def register(
             )
             session.add(user)
             await session.flush()
-            await _grant_starter(session, user.id)
     except IntegrityError:
         # параллельный запрос уже создал этого пользователя
         await session.rollback()
@@ -334,46 +309,7 @@ async def register(
     return {"telegram_id": req.telegram_id, "created": True}
 
 
-@app.post("/api/starter")
-async def claim_starter(
-    req: StarterRequest,
-    session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
-):
-    """Выдаёт стартовый подарок, если инвентарь пуст.
 
-    Игрок мог проиграть последний предмет в апгрейде — без этого он бы
-    навсегда остался без возможности играть.
-    """
-    verify_telegram_id(req.telegram_id, init_data)
-    if req.inventory_ids is not None and req.inventory_id is not None:
-        raise HTTPException(status_code=400, detail="Укажите один способ выбора подарков")
-    inventory_ids = req.inventory_ids if req.inventory_ids is not None else ([req.inventory_id] if req.inventory_id is not None else [])
-    if not inventory_ids or len(inventory_ids) > 6:
-        raise HTTPException(status_code=422, detail="Выберите от 1 до 6 подарков")
-
-    async with session.begin():
-        user = await session.scalar(
-            select(User).where(User.telegram_id == req.telegram_id).with_for_update()
-        )
-        if user is None:
-            raise HTTPException(status_code=404, detail="Пользователь не найден")
-
-        inventory_count = await session.scalar(
-            select(func.count())
-            .select_from(InventoryItem)
-            .where(InventoryItem.user_id == user.id)
-        )
-        if inventory_count > 0:
-            raise HTTPException(
-                status_code=409, detail="В инвентаре уже есть подарки"
-            )
-
-        gift = await _grant_starter(session, user.id)
-        if gift is None:
-            raise HTTPException(status_code=404, detail="Каталог подарков пуст")
-
-    return gift
 
 
 class SellItemRequest(BaseModel):
