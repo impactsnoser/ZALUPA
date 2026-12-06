@@ -102,11 +102,11 @@ function drawRocket(ctx: CanvasRenderingContext2D, time: number, crashed: boolea
   ctx.closePath();
   ctx.fill();
 
-  // Плавники за кабиной.
+  // Плавники за кабиной — белые/серебристые.
   const fin = ctx.createLinearGradient(0, -27, 0, 12);
-  fin.addColorStop(0, "#93e2ff");
-  fin.addColorStop(0.42, "#3789ff");
-  fin.addColorStop(1, "#2541bd");
+  fin.addColorStop(0, "#f0f0f0");
+  fin.addColorStop(0.42, "#c0c0c0");
+  fin.addColorStop(1, "#888888");
   ctx.fillStyle = fin;
   ctx.beginPath();
   ctx.moveTo(-20, -8);
@@ -121,32 +121,30 @@ function drawRocket(ctx: CanvasRenderingContext2D, time: number, crashed: boolea
   ctx.closePath();
   ctx.fill();
 
-  // Голубой иллюминатор и мишка-пилот.
+  // Иллюминатор — белый/прозрачный, без мишки.
   ctx.save();
-  ctx.shadowColor = "rgba(76, 210, 255, 0.8)";
+  ctx.shadowColor = "rgba(255, 255, 255, 0.6)";
   ctx.shadowBlur = 12;
-  ctx.fillStyle = "rgba(52, 151, 255, 0.48)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
   ctx.beginPath();
   ctx.ellipse(-4, -22, 22, 21, -0.12, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  if (pilot.complete && pilot.naturalWidth > 0) {
-    ctx.drawImage(pilot, -28, -51, 48, 48);
-  }
-  ctx.strokeStyle = "rgba(190, 245, 255, 0.96)";
+  // Медведь убран — не рисуем pilot.
+  ctx.strokeStyle = "rgba(220, 220, 220, 0.9)";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(-4, -22, 22, 21, -0.12, Math.PI * 1.04, Math.PI * 1.92);
   ctx.stroke();
 
-  // Широкий корпус с острым носом, как у ракеты из референса.
+  // Белый корпус ракеты.
   const body = ctx.createLinearGradient(0, -20, 0, 18);
-  body.addColorStop(0, "#d7f7ff");
-  body.addColorStop(0.2, "#63caff");
-  body.addColorStop(0.57, "#2589ff");
-  body.addColorStop(1, "#2450d2");
+  body.addColorStop(0, "#ffffff");
+  body.addColorStop(0.2, "#e8e8e8");
+  body.addColorStop(0.57, "#d0d0d0");
+  body.addColorStop(1, "#a8a8a8");
   ctx.fillStyle = body;
-  ctx.strokeStyle = "#173caa";
+  ctx.strokeStyle = "#888888";
   ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.moveTo(-34, -8);
@@ -268,8 +266,8 @@ function RocketScene({
     if (!ctx) return;
 
     let raf = 0;
+    // pilot image removed (bear pilot deleted)
     const pilot = new Image();
-    pilot.src = "/prizes/rocket-bear.png";
     let dpr = 1;
     let cssW = W;
     let cssH = H;
