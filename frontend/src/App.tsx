@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type SellResult, type Wallet } from "./api";
+import { api, type FavoriteCase, type SellResult, type Wallet, type BestDrop } from "./api";
 import { fmt } from "./lib/format";
 import { getTelegramId, tg } from "./telegram";
 import { Glyph, NavIcon, Ton } from "./ui/Icons";
@@ -80,6 +80,8 @@ export default function App() {
   const [tonEnabled, setTonEnabled] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [activityCount, setActivityCount] = useState(0);
+  const [bestDrop, setBestDrop] = useState<BestDrop | null>(null);
+  const [favoriteCase, setFavoriteCase] = useState<FavoriteCase | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [toast, setToast] = useState("");
   const [musicPlaying, setMusicPlaying] = useState(false);
@@ -102,6 +104,8 @@ export default function App() {
     setTonEnabled(wallet.ton_deposit_enabled);
     setIsAdmin(Boolean(wallet.is_admin));
     setActivityCount(wallet.activity_count ?? wallet.transactions.filter((t) => t.amount_stars < 0).length);
+    setBestDrop(wallet.best_drop ?? null);
+    setFavoriteCase(wallet.favorite_case ?? null);
     // История тоже живёт на сервере: после перезагрузки она не пропадёт.
     setTransactions(
       wallet.transactions.map((t) => ({
@@ -244,9 +248,9 @@ export default function App() {
             initial={initial}
             photoUrl={tgUser?.photo_url ?? null}
             balance={balance}
-            stars={balanceStars}
             telegramId={getTelegramId()}
-            games={played}
+            bestDrop={bestDrop}
+            favoriteCase={favoriteCase}
             isAdmin={isAdmin}
             onBack={() => go("cases")}
             onDeposit={() => setDepositOpen(true)}

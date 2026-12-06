@@ -95,7 +95,26 @@ export interface Wallet {
   ton_address: string | null;
   is_admin?: boolean;
   activity_count: number;
+  best_drop?: BestDrop | null;
+  favorite_case?: FavoriteCase | null;
   transactions: WalletTransaction[];
+}
+
+export interface BestDrop {
+  name: string;
+  value_stars: number;
+  value_ton: number;
+  image_url: string | null;
+  emoji: string | null;
+  kind: string;
+}
+
+export interface FavoriteCase {
+  id: string;
+  title: string;
+  box: string;
+  price: number;
+  opens: number;
 }
 
 export interface StarsInvoice {

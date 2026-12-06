@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import telegram_bot
+from cases_data import CASES
 from config import (
     ADMIN_IDS,
     MAX_STARS_DEPOSIT,
@@ -37,7 +38,14 @@ from config import (
     TON_DEPOSIT_ADDRESS,
     TON_DEPOSIT_TTL_SECONDS,
 )
-from database import Payment, TelegramBusinessConnection, User, WalletTransaction, get_session
+from database import (
+    LiveWin,
+    Payment,
+    TelegramBusinessConnection,
+    User,
+    WalletTransaction,
+    get_session,
+)
 from telegram_auth import get_init_data, verify_telegram_id
 
 log = logging.getLogger(__name__)
@@ -285,6 +293,63 @@ async def get_wallet(
         )
     )
 
+    # Лучший дроп за всё время: максимальный выигрыш из ленты побед.
+    best_win = await session.scalar(
+        select(LiveWin)
+        .where(LiveWin.telegram_id == user.id, LiveWin.value_stars > 0)
+        .order_by(LiveWin.value_stars.desc(), LiveWin.id.desc())
+        .limit(1)
+    )
+    best_drop = (
+        {
+            "name": best_win.item_name,
+            "value_stars": best_win.value_stars,
+            "value_ton": round(best_win.value_stars / STARS_PER_TON, 2),
+            "image_url": best_win.image_url,
+            "emoji": best_win.emoji,
+            "kind": best_win.kind,
+        }
+        if best_win
+        else None
+    )
+
+    # Любимый кейс: чаще всего открытый. Старые записи хранят название
+    # кейса в label, поэтому группируем по нему и сопоставляем с каталогом.
+    case_row = (
+        await session.execute(
+            select(
+                WalletTransaction.label,
+                func.count(WalletTransaction.id).label("opens"),
+            )
+            .where(
+                WalletTransaction.user_id == user.id,
+                WalletTransaction.kind == "case_bet",
+                WalletTransaction.label.is_not(None),
+            )
+            .group_by(WalletTransaction.label)
+            .order_by(
+                func.count(WalletTransaction.id).desc(),
+                func.max(WalletTransaction.id).desc(),
+            )
+            .limit(1)
+        )
+    ).first()
+
+    favorite_case = None
+    if case_row and case_row.label:
+        title = case_row.label
+        if "«" in title and "»" in title:
+            title = title.split("«", 1)[1].rsplit("»", 1)[0]
+        case = next((c for c in CASES if c["title"] == title), None)
+        if case:
+            favorite_case = {
+                "id": case["id"],
+                "title": case["title"],
+                "box": case["box"],
+                "price": case["price"],
+                "opens": int(case_row.opens),
+            }
+
     return {
         "telegram_id": user.telegram_id,
         "balance_stars": user.balance_stars,
@@ -294,6 +359,8 @@ async def get_wallet(
         "ton_address": TON_DEPOSIT_ADDRESS or None,
         "is_admin": bool(user.is_admin or user.telegram_id in ADMIN_IDS),
         "activity_count": int(activity_count or 0),
+        "best_drop": best_drop,
+        "favorite_case": favorite_case,
         "transactions": [_tx_dict(tx) for tx in transactions],
     }
 

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
+import { api, type BestDrop, type FavoriteCase, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
+import GiftBox, { PALETTES } from "../ui/GiftBox";
 
 type InventoryFilter = "all" | "nft" | "gift";
+type DropArt = { name: string; image_url: string | null; emoji: string | null };
 
 function GiftGlyph({ size = 18 }: { size?: number }) {
   return (
@@ -73,7 +75,7 @@ function InventoryArtwork({ item }: { item: InventoryItem }) {
   return <img src={item.image_url} alt={item.name} className="inventory-card-img" loading="lazy" onError={() => setFailed(true)} />;
 }
 
-function BadgeArtwork({ item }: { item: InventoryItem | null }) {
+function BadgeArtwork({ item }: { item: DropArt | null }) {
   const [failed, setFailed] = useState(false);
   if (!item) return <img className="profile-badge-img" src="/prizes/classic-rose.png" alt="" />;
   if (!item.image_url || failed) {
@@ -105,9 +107,9 @@ export default function ProfilePage({
   initial,
   photoUrl,
   balance,
-  stars,
   telegramId,
-  games,
+  bestDrop,
+  favoriteCase,
   isAdmin,
   onBack,
   onDeposit,
@@ -119,9 +121,9 @@ export default function ProfilePage({
   initial: string;
   photoUrl: string | null;
   balance: number;
-  stars: number;
   telegramId: number;
-  games: number;
+  bestDrop: BestDrop | null;
+  favoriteCase: FavoriteCase | null;
   isAdmin: boolean;
   onBack: () => void;
   onDeposit: () => void;
@@ -184,10 +186,15 @@ export default function ProfilePage({
     return () => window.clearInterval(timer);
   }, [pendingCount, loadWithdrawals]);
 
-  const bestItem = useMemo(() => {
+  const inventoryBest = useMemo(() => {
     if (inventory.length === 0) return null;
     return inventory.reduce((best, item) => (item.price_stars > best.price_stars ? item : best), inventory[0]);
   }, [inventory]);
+
+  // Лучший дроп берём из истории побед, а если её ещё нет — из инвентаря.
+  const drop = bestDrop ?? inventoryBest;
+  const dropStars = bestDrop ? bestDrop.value_stars : inventoryBest ? inventoryBest.price_stars : null;
+  const favPalette = favoriteCase ? PALETTES[favoriteCase.box] ?? PALETTES.ice : PALETTES.ice;
 
   const visibleInventory = useMemo(() => {
     if (filter === "nft") return inventory.filter((item) => item.is_nft);
@@ -292,11 +299,11 @@ export default function ProfilePage({
               <ProfileAvatar photoUrl={photoUrl} initial={initial} name={name} />
             </div>
             <div className="profile-badge">
-              <span className="profile-badge-label">Активность</span>
+              <span className="profile-badge-label">Любимый кейс</span>
               <span className="profile-badge-art">
                 <img className="profile-badge-img" src="/prizes/classic-gift.png" alt="" />
               </span>
-              <b>{games}</b>
+              <b className="profile-badge-case">—</b>
             </div>
           </div>
           <h1 className="profile-name">{name}</h1>
@@ -329,12 +336,12 @@ export default function ProfilePage({
           <div className="profile-badge">
             <span className="profile-badge-label">Лучший дроп</span>
             <span className="profile-badge-art">
-              <BadgeArtwork item={bestItem} />
+              <BadgeArtwork item={drop} />
             </span>
             <b>
-              {bestItem ? (
+              {dropStars !== null ? (
                 <>
-                  {bestItem.price_stars} ⭐
+                  {dropStars} ⭐
                 </>
               ) : (
                 "—"
@@ -347,11 +354,17 @@ export default function ProfilePage({
           </div>
 
           <div className="profile-badge">
-            <span className="profile-badge-label">Активность</span>
+            <span className="profile-badge-label">Любимый кейс</span>
             <span className="profile-badge-art">
-              <img className="profile-badge-img" src="/prizes/classic-gift.png" alt="" />
+              {favoriteCase ? (
+                <GiftBox palette={favPalette} className="profile-badge-box" />
+              ) : (
+                <img className="profile-badge-img" src="/prizes/classic-gift.png" alt="" />
+              )}
             </span>
-            <b>{games}</b>
+            <b className="profile-badge-case" title={favoriteCase?.title}>
+              {favoriteCase ? favoriteCase.title : "—"}
+            </b>
           </div>
         </div>
 
@@ -370,10 +383,6 @@ export default function ProfilePage({
             <Ton size={18} />
             {fmt(balance)}
           </b>
-        </div>
-        <div>
-          <small>Stars</small>
-          <b>{stars} ⭐</b>
         </div>
         <button className="profile-deposit" onClick={onDeposit}>
           Пополнить

@@ -200,6 +200,7 @@ async def open_case(
             amount=-bet_stars,
             kind="case_bet",
             label=f"Кейс «{case['title']}»",
+            reference=case["id"],
         )
 
         prize = _draw_prize(case, luck, return_factor)
