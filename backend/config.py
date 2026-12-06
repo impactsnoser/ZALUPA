@@ -116,3 +116,16 @@ TELEGRAM_USER_SESSION = os.getenv("TELEGRAM_USER_SESSION", "").strip()
 
 # Максимальный множитель удачи: выше — уже совсем не рыночные шансы.
 MAX_LUCK = min(10.0, max(1.0, _env_float("MAX_LUCK", "5")))
+
+# Лимит на потрату Stars банка за один transferGift/upgradeGift.
+# 0 = никогда не тратить звёзды банка неявно. Положительное число — явно
+# разрешённая сумма, с логированием каждой траты.
+VAULT_TRANSFER_STAR_LIMIT = max(0, _env_int("VAULT_TRANSFER_STAR_LIMIT", 0))
+
+# Как часто синхронизировать сток банка с локальной таблицей VaultGift (сек).
+VAULT_SYNC_INTERVAL_SECONDS = max(60, _env_int("VAULT_SYNC_INTERVAL_SECONDS", 300))
+
+# Требовать ли наличие подарка в банке в момент выигрыша NFT.
+# 1 = не выдавать NFT, если нет в банке (вернуть звёзды / другой приз).
+# 0 = выдавать из каталога, резервировать при выводе (старое поведение).
+VAULT_RESERVE_REQUIRED = _env_int("VAULT_RESERVE_REQUIRED", 1) == 1

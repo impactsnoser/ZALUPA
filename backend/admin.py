@@ -267,6 +267,30 @@ async def admin_vault_run(
     return {"ok": True, "processed": result, "status": await gift_vault.vault_status(session)}
 
 
+@router.post("/vault/sync")
+async def admin_vault_sync(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Синхронизировать сток банка с локальной таблицей VaultGift."""
+    await _load_admin(session, telegram_id, init_data)
+    result = await gift_vault.sync_vault_stock(session)
+    return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
+
+
+@router.post("/vault/reconcile")
+async def admin_vault_reconcile(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Сверять зарезервированные/неопределённые подарки с реальным банком."""
+    await _load_admin(session, telegram_id, init_data)
+    result = await gift_vault.reconcile(session)
+    return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
+
+
 @router.post("/settings/global-return-factor")
 async def set_global_return_factor(
     req: GlobalReturnFactorRequest,

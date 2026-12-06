@@ -122,14 +122,41 @@ async def send_message(chat_id: int, text: str) -> None:
 
 
 async def transfer_business_gift(
-    *, business_connection_id: str, owned_gift_id: str, recipient_id: int
+    *, business_connection_id: str, owned_gift_id: str, recipient_id: int,
+    star_count: int = 0
 ) -> None:
-    """Transfer an owned collectible; never spend vault Stars implicitly."""
-    await _call(
-        "transferGift",
-        {
-            "business_connection_id": business_connection_id,
-            "owned_gift_id": owned_gift_id,
-            "new_owner_chat_id": recipient_id,
-        },
-    )
+    """Transfer an owned unique gift to another user.
+
+    Never spend vault Stars implicitly: star_count > 0 only when explicitly
+    allowed by VAULT_TRANSFER_STAR_LIMIT.
+    """
+    payload: dict = {
+        "business_connection_id": business_connection_id,
+        "owned_gift_id": owned_gift_id,
+        "new_owner_chat_id": recipient_id,
+    }
+    if star_count:
+        payload["star_count"] = star_count
+    await _call("transferGift", payload)
+
+
+async def upgrade_business_gift(
+    *,
+    business_connection_id: str,
+    owned_gift_id: str,
+    star_count: int = 0,
+    keep_original_details: bool = False,
+) -> None:
+    """Upgrade a regular gift to a unique one.
+
+    Requires can_transfer_and_upgrade_gifts business right.
+    Never spend vault Stars implicitly: star_count > 0 only when explicitly allowed.
+    """
+    payload: dict = {
+        "business_connection_id": business_connection_id,
+        "owned_gift_id": owned_gift_id,
+        "keep_original_details": keep_original_details,
+    }
+    if star_count:
+        payload["star_count"] = star_count
+    await _call("upgradeGift", payload)

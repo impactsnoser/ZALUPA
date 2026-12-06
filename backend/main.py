@@ -2,6 +2,7 @@ import json
 import os
 import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from urllib.parse import parse_qs
 
-from config import SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID, WELCOME_STARS
+from config import (
+    SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID, WELCOME_STARS,
+    VAULT_RESERVE_REQUIRED, VAULT_TRANSFER_STAR_LIMIT,
+)
 from craft_data import (
     CRAFT_MAX_ITEMS,
     CRAFT_MAX_MULTIPLIER,
@@ -31,6 +35,7 @@ from database import (
     TelegramBusinessConnection,
     Upgrade,
     User,
+    VaultGift,
     WalletTransaction,
     close_db,
     get_session,
@@ -488,8 +493,8 @@ async def withdraw_inventory_item(
     """Вывод настоящего подарка из банка в Telegram игрока.
 
     Нажатие «Получить» ставит предмет в очередь; если банк подключён и в нём
-    есть нужный подарок — передаём сразу. Иначе предмет остаётся в инвентаре
-    и уходит автоматически, когда банк пополнят (см. gift_vault).
+    есть зарезервированный подарок — передаём сразу. Иначе предмет остаётся
+    в инвентаре и уходит автоматически, когда банк пополнят (см. gift_vault).
     """
     verify_telegram_id(req.telegram_id, init_data)
 
@@ -557,7 +562,56 @@ async def withdraw_inventory_item(
                 ),
             )
 
-        withdrawal = await gift_vault.enqueue(session, item, user.id, gift_name)
+        # Найти уже зарезервированный подарок или зарезервировать сейчас.
+        vault_gift = await gift_vault.get_reserved_for_item(session, item.id)
+        if vault_gift is None:
+            vault_gift = await gift_vault.reserve_gift(session, user.id, gift_name)
+            if vault_gift is None:
+                # Понятная причина отсутствия подарка в банке.
+                now = datetime.now(timezone.utc)
+                candidates = (
+                    await session.scalars(
+                        select(VaultGift).where(
+                            VaultGift.status == gift_vault.VAULT_AVAILABLE,
+                            func.lower(VaultGift.base_name)
+                            == gift_name.strip().casefold(),
+                        )
+                    )
+                ).all()
+                block_reason = None
+                for cand in candidates:
+                    if not cand.can_be_transferred:
+                        block_reason = (
+                            "Этот подарок нельзя передать: ограничение Telegram."
+                        )
+                        break
+                    if cand.next_transfer_date and cand.next_transfer_date > now:
+                        block_reason = (
+                            f"Подарок можно передать после "
+                            f"{cand.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
+                        )
+                        break
+                    if int(cand.transfer_star_count or 0) > VAULT_TRANSFER_STAR_LIMIT:
+                        block_reason = (
+                            f"Передача стоит {cand.transfer_star_count} Stars. "
+                            f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}."
+                        )
+                        break
+                if block_reason:
+                    raise HTTPException(status_code=400, detail=block_reason)
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Этот подарок пока нет в банке. "
+                        "Ожидайте пополнения стока — заявка уйдёт автоматически."
+                    ),
+                )
+            await gift_vault.bind_gift_to_inventory(session, vault_gift, item.id)
+
+        withdrawal = await gift_vault.enqueue(
+            session, item, user.id, gift_name,
+            vault_gift_id=vault_gift.id,
+        )
         withdrawal_id = withdrawal.id
         status = withdrawal.status
 
@@ -587,7 +641,7 @@ async def withdraw_inventory_item(
             "inventory_id": req.inventory_id,
             "name": gift_name,
             "image_url": item.prize_image_url or (item.gift.image_url if item.gift else None),
-            "is_nft": bool(item_gift.is_nft) if item_gift else False,
+            "is_nft": bool(item_gift.is_nft) if item_gift else True,
         },
     }
 
@@ -737,6 +791,29 @@ async def upgrade(
             session.add(new_item)
             await session.flush()
             new_inventory_id = new_item.id
+
+            # Резервируем NFT-подарок в банке при апгрейде (если требуется).
+            if VAULT_RESERVE_REQUIRED and target.is_nft:
+                vault_gift = await gift_vault.reserve_gift(
+                    session, user.id, target.name
+                )
+                if vault_gift is None:
+                    # Нет в банке — удаляем результат, возвращаем звёзды за сгоревшие предметы.
+                    await session.delete(new_item)
+                    user.balance_stars += from_price
+                    _add_transaction(
+                        session,
+                        user,
+                        amount=from_price,
+                        kind="upgrade_refund",
+                        label=f"Возврат: нет подарка в банке «{target.name}»",
+                    )
+                    await session.flush()
+                    new_inventory_id = None
+                else:
+                    await gift_vault.bind_gift_to_inventory(
+                        session, vault_gift, new_item.id
+                    )
             live_feed.record_win(
                 session,
                 user_id=user.id,
@@ -910,6 +987,62 @@ async def craft_inventory(
         session.add(result_item)
         await session.flush()
         result_id = result_item.id
+
+        # Резервируем NFT-подарок в банке при крафте (если требуется).
+        if VAULT_RESERVE_REQUIRED:
+            result_name = gift["name"]
+            result_nft = (
+                catalog_gift
+                if (catalog_gift is not None and catalog_gift.is_nft)
+                else None
+            )
+            if result_nft is None:
+                catalog_gift_by_name = await session.scalar(
+                    select(Gift).where(
+                        func.lower(Gift.name) == result_name.strip().lower()
+                    )
+                )
+                if catalog_gift_by_name is not None and catalog_gift_by_name.is_nft:
+                    result_nft = catalog_gift_by_name
+
+            if result_nft is not None:
+                vault_gift = await gift_vault.reserve_gift(
+                    session, user.id, result_name
+                )
+                if vault_gift is None:
+                    # Нет в банке — удаляем результат, возвращаем звёзды за сгоревшие предметы.
+                    await session.delete(result_item)
+                    user.balance_stars += total_stars
+                    _add_transaction(
+                        session,
+                        user,
+                        amount=total_stars,
+                        kind="craft_refund",
+                        label=f"Возврат: нет подарка в банке «{result_name}»",
+                    )
+                    await session.flush()
+                    return {
+                        "consumed_count": len(items),
+                        "total_stars": total_stars,
+                        "total_ton": stars_to_ton(total_stars),
+                        "min_stars": min_stars,
+                        "min_ton": stars_to_ton(min_stars),
+                        "max_stars": max_stars,
+                        "max_ton": stars_to_ton(max_stars),
+                        "multiplier": round(result_stars / total_stars, 4),
+                        "chance": chance,
+                        "better": result_stars > total_stars,
+                        "same": result_stars == total_stars,
+                        "result": None,
+                        "error": (
+                            "Этот подарок временно недоступен в банке. "
+                            "Ставка возвращена."
+                        ),
+                    }
+                await gift_vault.bind_gift_to_inventory(
+                    session, vault_gift, result_item.id
+                )
+
         live_feed.record_win(
             session,
             user_id=user.id,

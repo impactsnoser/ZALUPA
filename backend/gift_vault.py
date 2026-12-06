@@ -1,31 +1,28 @@
 """Банк подарков и автоматический вывод.
 
-«Банк» — это личный аккаунт проекта, на котором лежат подарки. Подарок,
-который получил игрок в кейсе или крафте, существует реально в банке,
-поэтому вывод — это перенос настоящего подарка из банка в аккаунт игрока.
+«Банк» — личный Telegram-аккаунт проекта (через Telegram Business или
+MTProto userbot), на котором лежат реальные подарки. Игрок выигрывает NFT в
+кейсе/крафте/апгрейде/игре → конкретный owned_gift_id резервируется в банке
+за этим игроком → при нажатии «Получить» бот передаёт именно этот
+owned_gift_id через transferGift.
 
-Есть два бэкенда передачи, userbot приоритетнее:
+Архитектура:
+1. sync_vault_stock() — сток банка ↔ локальная таблица VaultGift.
+2. reserve_gift() — атомарный резерв available-подарка по base_name
+   (SELECT ... FOR UPDATE SKIP LOCKED), статус reserved, привязка к инвентарю.
+3. _deliver() — transferGift с конкретным owned_gift_id из VaultGift.
+4. run_pass() / worker_loop() — очередь с ретраями, backoff, без двойных отправок.
+5. reconcile() — сверка reserved/uncertain с реальным банком.
 
-1. Userbot (MTProto, рекомендуется) — отдельный аккаунт-банк подключается
-   через Telethon. Нужны TELEGRAM_API_ID, TELEGRAM_API_HASH и
-   TELEGRAM_USER_SESSION (см. backend/userbot_login.py). Telegram Business
-   не нужен.
-2. Telegram Business — старый путь: TELEGRAM_VAULT_OWNER_ID плюс включённый
-   бот с правами «Подарки». Оставлен как запасной.
-
-Telegram разрешает передачу только коллекционных (NFT) подарков. Обычные
-подарки передать нельзя — их можно только продать или обменять.
-
-Вывод работает очередью: игрок жмёт «Получить», предмет помечается queued,
-и фоновый воркер сам находит подходящий подарок в банке и передаёт его.
-Если подарка в банке нет — предмет ждёт в очереди и уходит автоматически,
-как только банк пополнят. Двойной отправки не будет: строку очереди
-занимает ровно один воркер, а результат фиксируется сразу.
+Обычные подарки (regular) через transferGift передать нельзя — Telegram
+возвращает STARGIFT_NOT_UNIQUE. Для них отдельный путь: продажа за звёзды или
+апгрейд до unique (upgradeGift) с явным лимитом Stars.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -36,28 +33,60 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import gift_userbot
 import telegram_bot
-from config import TELEGRAM_VAULT_OWNER_ID
+from config import (
+    TELEGRAM_VAULT_OWNER_ID,
+    VAULT_TRANSFER_STAR_LIMIT,
+    VAULT_SYNC_INTERVAL_SECONDS,
+    VAULT_RESERVE_REQUIRED,
+)
 from database import (
+    DATABASE_URL,
     GiftWithdrawal,
     InventoryItem,
     SessionLocal,
     TelegramBusinessConnection,
     User,
+    VaultGift,
 )
 
 log = logging.getLogger(__name__)
 
 POLL_SECONDS = max(2, int(os.getenv("VAULT_POLL_SECONDS", "6")))
 BATCH_SIZE = max(1, int(os.getenv("VAULT_BATCH_SIZE", "10")))
-STOCK_PAGES = 4  # страницы по 100 подарков в банке
+STOCK_PAGE_SIZE = 100
 FIRST_BACKOFF_SECONDS = 30
 MAX_BACKOFF_SECONDS = 900
 
+# --- Статусы VaultGift ---
+VAULT_AVAILABLE = "available"
+VAULT_RESERVED = "reserved"
+VAULT_DELIVERED = "delivered"
+VAULT_MISSING = "missing"
+
+# --- Статусы заявок на вывод ---
+WITHDRAWAL_QUEUED = "queued"
+WITHDRAWAL_PROCESSING = "processing"
+WITHDRAWAL_DELIVERED = "delivered"
+WITHDRAWAL_FAILED = "failed"
+WITHDRAWAL_UNCERTAIN = "uncertain"
+
 _worker_task: asyncio.Task | None = None
 _pass_lock = asyncio.Lock()
+_last_sync: float = 0.0
+
+# SQLite (локальная разработка) не умеет FOR UPDATE / SKIP LOCKED —
+# такие запросы там просто не нужны, поэтому блокировку строк включаем
+# только на Postgres.
+_ROW_LOCKS = DATABASE_URL.startswith("postgresql")
 
 
-# ---------------------------------------------------------------- статус
+def _row_lock(stmt, *, skip_locked: bool = False):
+    if not _ROW_LOCKS:
+        return stmt
+    return stmt.with_for_update(skip_locked=skip_locked)
+
+
+# ---------------------------------------------------------------- статус банка
 
 def vault_owner_id() -> int:
     return int(TELEGRAM_VAULT_OWNER_ID or 0)
@@ -102,119 +131,390 @@ async def backend(
     return None, None
 
 
-async def bank_stock(
-    backend_name: str, connection: TelegramBusinessConnection | None
-) -> list[dict]:
-    """Все подарки банка: обычные и коллекционные."""
-    if backend_name == "userbot":
-        return await gift_userbot.stock()
-    gifts: list[dict] = []
-    for page in range(STOCK_PAGES):
-        payload = await telegram_bot.get_business_account_gifts(
-            connection.id, limit=100, offset=page * 100
-        )
-        batch = payload.get("gifts") if isinstance(payload, dict) else None
-        if not isinstance(batch, list) or not batch:
-            break
-        gifts.extend(gift for gift in batch if isinstance(gift, dict))
-        if len(batch) < 100:
-            break
-    return gifts
-
-
-def _gift_titles(owned: dict) -> list[str]:
-    base = owned.get("gift")
-    titles: list[str] = []
-    if isinstance(base, dict):
-        for key in ("title", "base_name", "slug"):
-            value = base.get(key)
-            if value:
-                titles.append(str(value))
-    # У userbot slug лежит рядом с gift, а не внутри.
-    if owned.get("slug"):
-        titles.append(str(owned["slug"]))
-    return titles
-
+# ---------------------------------------------------------------- нормализация
 
 def _slug(text: str) -> str:
     """Приводит название к виду slug: «Plush Pepe» -> «plushpepe»."""
     return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
 
 
-def _same_gift(owned: dict, wanted: str, wanted_slug: str) -> bool:
-    """Совпадает ли подарок банка с названием из каталога.
+def _ts_to_datetime(ts) -> datetime | None:
+    """Unix timestamp (int/str) -> aware datetime или None."""
+    if ts is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
-    Сравниваем и полное название, и базовое имя без «#номера», и slug —
-    у коллекционных подарков Telegram в заголовке есть номер.
+
+def _normalize_owned_gift(owned: dict) -> dict | None:
+    """Приводит OwnedGift (Bot API) или userbot-сущность к общему виду для VaultGift.
+
+    Bot API формат:
+        {"type": "unique", "gift": {...UniqueGift...}, "owned_gift_id": "...",
+         "can_be_transferred": true, "transfer_star_count": 0,
+         "next_transfer_date": 1234567890}
+    Userbot формат (из gift_userbot._normalize):
+        {"kind": "unique", "gift": {"title": "...", "base_name": "..."},
+         "owned_gift_id": "...", "next_transfer_date": ...,
+         "transfer_star_count": ...}
     """
-    for title in _gift_titles(owned):
-        if title.strip().casefold() == wanted:
-            return True
-        if wanted_slug and _slug(title) == wanted_slug:
-            return True
+    # --- Userbot формат ---
+    if owned.get("kind") and isinstance(owned.get("gift"), dict):
+        kind = owned.get("kind")
+        gift_info = owned.get("gift") or {}
+        base_name = gift_info.get("base_name") or gift_info.get("title")
+        title = gift_info.get("title") or base_name
+        owned_gift_id = str(owned.get("owned_gift_id") or "")
+        if not owned_gift_id:
+            return None
+        return {
+            "owned_gift_id": owned_gift_id,
+            "kind": kind,  # "unique" | "regular"
+            "base_name": base_name,
+            "title": title,
+            "model": None,
+            "symbol": None,
+            "backdrop": None,
+            "number": None,
+            "price_stars": 0,
+            "can_be_transferred": bool(owned.get("can_be_transferred", kind == "unique")),
+            "transfer_star_count": int(owned.get("transfer_star_count") or 0),
+            "next_transfer_date": _ts_to_datetime(owned.get("next_transfer_date")),
+            "raw_json": json.dumps(owned, ensure_ascii=False),
+        }
+
+    # --- Bot API формат ---
+    gift_type = owned.get("type")
+    gift_info = owned.get("gift") if isinstance(owned.get("gift"), dict) else {}
+
+    if gift_type == "unique":
+        # UniqueGift
+        base_name = gift_info.get("base_name")
+        title = gift_info.get("name") or base_name
+        model = gift_info.get("model")
+        symbol = gift_info.get("symbol")
+        backdrop = gift_info.get("backdrop")
+        number = gift_info.get("number")
+    elif gift_type == "regular":
+        base_name = gift_info.get("title")
+        title = base_name
+        model = symbol = backdrop = number = None
+    else:
+        return None
+
+    if not base_name:
+        return None
+
+    owned_gift_id = str(owned.get("owned_gift_id") or "")
+    if not owned_gift_id:
+        return None
+
+    return {
+        "owned_gift_id": owned_gift_id,
+        "kind": gift_type,
+        "base_name": base_name,
+        "title": title,
+        "model": json.dumps(model, ensure_ascii=False) if isinstance(model, dict) else None,
+        "symbol": json.dumps(symbol, ensure_ascii=False) if isinstance(symbol, dict) else None,
+        "backdrop": json.dumps(backdrop, ensure_ascii=False) if isinstance(backdrop, dict) else None,
+        "number": number,
+        "price_stars": int(gift_info.get("star_count") or 0),
+        "can_be_transferred": bool(owned.get("can_be_transferred")),
+        "transfer_star_count": int(owned.get("transfer_star_count") or 0),
+        "next_transfer_date": _ts_to_datetime(owned.get("next_transfer_date")),
+        "raw_json": json.dumps(owned, ensure_ascii=False),
+    }
+
+
+def _matches_base_name(vault_gift: VaultGift, wanted_lc: str) -> bool:
+    """Проверяет, подходит ли VaultGift по базовому названию."""
+    vg_base = (vault_gift.base_name or "").casefold()
+    if vg_base == wanted_lc:
+        return True
+    if vg_base and _slug(vg_base) == _slug(wanted_lc):
+        return True
+    if vault_gift.title and (vault_gift.title or "").strip().casefold() == wanted_lc:
+        return True
     return False
 
 
-def transferable_gift(stock: list[dict], gift_name: str) -> dict | None:
-    """Ищет в банке подарок с таким названием, который можно передать.
+# ---------------------------------------------------------------- сток банка
 
-    Сначала бесплатные (без Telegram Stars в цене передачи), затем любые:
-    тратить звёзды банка на вывод по умолчанию нельзя.
+async def _fetch_business_stock(connection, limit: int = STOCK_PAGE_SIZE) -> list[dict]:
+    """Все подарки банка через Business API с пагинацией по next_offset."""
+    gifts: list[dict] = []
+    offset = ""
+    while True:
+        payload = await telegram_bot.get_business_account_gifts(
+            connection.id, limit=limit, offset=offset
+        )
+        batch = payload.get("gifts") if isinstance(payload, dict) else None
+        if not isinstance(batch, list) or not batch:
+            break
+        gifts.extend(gift for gift in batch if isinstance(gift, dict))
+        next_offset = payload.get("next_offset") or ""
+        if not next_offset or len(batch) < limit:
+            break
+        offset = next_offset
+    return gifts
+
+
+async def sync_vault_stock(
+    session: AsyncSession,
+    backend_name: str | None = None,
+    connection: TelegramBusinessConnection | None = None,
+) -> dict:
+    """Синхронизировать сток банка с локальной таблицей VaultGift.
+
+    Подарки из банка upsert'ятся по owned_gift_id. Пропавшие из банка
+    (available/missing) помечаются missing. Зарезервированные и доставленные
+    не трогаются.
     """
-    wanted = (gift_name or "").strip().casefold()
+    global _last_sync
+    if backend_name is None:
+        backend_name, connection = await backend(session)
+    if backend_name is None:
+        return {"synced": 0, "error": "банк не настроен"}
+
+    try:
+        if backend_name == "userbot":
+            raw_stock = await gift_userbot.stock(force=True)
+        else:
+            raw_stock = await _fetch_business_stock(connection)
+    except (telegram_bot.BotApiError, gift_userbot.UserbotError) as exc:
+        log.warning("vault: не удалось загрузить банк: %s", exc)
+        return {"synced": 0, "error": str(exc)}
+
+    now = datetime.now(timezone.utc)
+    seen_ids: set[str] = set()
+    synced = 0
+
+    for raw in raw_stock:
+        norm = _normalize_owned_gift(raw)
+        if norm is None:
+            continue
+        owned_gift_id = norm["owned_gift_id"]
+        seen_ids.add(owned_gift_id)
+
+        existing = await session.scalar(
+            select(VaultGift).where(VaultGift.owned_gift_id == owned_gift_id)
+        )
+
+        if existing is None:
+            vg = VaultGift(**norm, status=VAULT_AVAILABLE, synced_at=now)
+            session.add(vg)
+            synced += 1
+        else:
+            # Обновляем поля из банка, но не трогаем status registered/delivered
+            # и инвентарную привязку.
+            existing.kind = norm["kind"]
+            existing.base_name = norm["base_name"]
+            existing.title = norm["title"]
+            existing.model = norm["model"]
+            existing.symbol = norm["symbol"]
+            existing.backdrop = norm["backdrop"]
+            existing.number = norm["number"]
+            existing.price_stars = norm["price_stars"]
+            existing.can_be_transferred = norm["can_be_transferred"]
+            existing.transfer_star_count = norm["transfer_star_count"]
+            existing.next_transfer_date = norm["next_transfer_date"]
+            existing.raw_json = norm["raw_json"]
+            existing.synced_at = now
+            synced += 1
+
+    # Помечаем пропавшие из банка как missing (только available/missing)
+    all_db = await session.scalars(select(VaultGift))
+    for vg in all_db.all():
+        if (
+            vg.owned_gift_id not in seen_ids
+            and vg.status in (VAULT_AVAILABLE, VAULT_MISSING)
+        ):
+            vg.status = VAULT_MISSING
+            vg.synced_at = now
+
+    await session.commit()
+    _last_sync = time.monotonic()
+    return {"synced": synced, "error": ""}
+
+
+# ---------------------------------------------------------------- резерв
+
+async def reserve_gift(
+    session: AsyncSession, user_id: int, base_name: str
+) -> VaultGift | None:
+    """Зарезервировать конкретный подарок из банка по base_name.
+
+    Aтомарно: SELECT ... FOR UPDATE SKIP LOCKED — несколько воркеров или
+    параллельных вызовов не зарезервируют один подарок дважды.
+    Возвращает VaultGift (статус reserved) или None, если нет подходящего.
+    """
+    wanted = (base_name or "").strip()
     if not wanted:
         return None
-    wanted_slug = _slug(gift_name)
+    wanted_lc = wanted.casefold()
 
-    now = int(time.time())
-    candidates: list[dict] = []
-    for owned in stock:
-        # Обычные подарки Telegram передавать не умеет — только NFT.
-        if owned.get("kind") == "regular":
+    now = datetime.now(timezone.utc)
+
+    rows = await session.scalars(
+        _row_lock(
+            select(VaultGift)
+            .where(
+                VaultGift.status == VAULT_AVAILABLE,
+                func.lower(VaultGift.base_name) == wanted_lc,
+            )
+            .order_by(VaultGift.created_at.asc()),
+            skip_locked=True,
+        )
+    )
+
+    for vg in rows.all():
+        if not _matches_base_name(vg, wanted_lc):
             continue
-        if int(owned.get("next_transfer_date") or 0) > now:
+        if not vg.can_be_transferred:
             continue
-        if not _same_gift(owned, wanted, wanted_slug):
+        if vg.next_transfer_date and vg.next_transfer_date > now:
             continue
-        candidates.append(owned)
+        if vg.transfer_star_count > VAULT_TRANSFER_STAR_LIMIT:
+            continue
 
-    if not candidates:
-        return None
-    free = [
-        gift for gift in candidates if not int(gift.get("transfer_star_count") or 0)
-    ]
-    pool = free or candidates
-    # Стабильный порядок, чтобы банк не расходовался «последним» подарком.
-    pool.sort(key=lambda gift: str(gift.get("owned_gift_id") or ""))
-    return pool[0]
+        vg.status = VAULT_RESERVED
+        vg.reserved_at = now
+        await session.flush()
+        log.info(
+            "vault: reserved %s (base=%s) for user %s",
+            vg.owned_gift_id,
+            wanted,
+            user_id,
+        )
+        return vg
+
+    return None
 
 
-def gift_ready(owned: dict) -> bool:
-    """Передача разрешена прямо сейчас и без Stars."""
-    return (
-        int(owned.get("transfer_star_count") or 0) == 0
-        and int(owned.get("next_transfer_date") or 0) <= int(time.time())
+async def release_gift(session: AsyncSession, vault_gift: VaultGift) -> None:
+    """Освободить зарезервированный подарок обратно в available."""
+    vault_gift.status = VAULT_AVAILABLE
+    vault_gift.inventory_id = None
+    await session.flush()
+
+
+async def get_reserved_for_item(
+    session: AsyncSession, inventory_id: int
+) -> VaultGift | None:
+    """Найти зарезервированный VaultGift, привязанный к предмету инвентаря."""
+    return await session.scalar(
+        select(VaultGift).where(
+            VaultGift.inventory_id == inventory_id,
+            VaultGift.status == VAULT_RESERVED,
+        )
     )
 
 
-def _has_regular(stock: list[dict], gift_name: str) -> bool:
-    """Есть ли в банке обычный подарок с таким названием."""
-    wanted = (gift_name or "").strip().casefold()
-    if not wanted:
-        return False
-    wanted_slug = _slug(gift_name)
-    for owned in stock:
-        if owned.get("kind") != "regular":
-            continue
-        if _same_gift(owned, wanted, wanted_slug):
-            return True
-    return False
+async def bind_gift_to_inventory(
+    session: AsyncSession, vault_gift: VaultGift, inventory_id: int
+) -> None:
+    """Привязать зарезервированный подарок к предмету инвентаря."""
+    vault_gift.inventory_id = inventory_id
+    await session.flush()
+
+
+# ---------------------------------------------------------------- реконциляция
+
+async def reconcile(session: AsyncSession) -> dict:
+    """Сверять зарезервированные/неопределённые подарки с реальным банком.
+
+    - reserved подарок исчез из банка и инвентаря нет → помечаем delivered
+      (подарок уже ушёл, статус не обновился).
+    - reserved подарок исчез из банка, но инвентарь есть → освобождаем back
+      в available (подарок удалён без передачи).
+    - uncertain заявка: подарок больше нет в банке → delivered.
+    """
+    backend_name, connection = await backend(session)
+    if backend_name is None:
+        return {"checked": 0, "fixed": 0, "error": "банк не настроен"}
+
+    try:
+        if backend_name == "userbot":
+            raw_stock = await gift_userbot.stock(force=True)
+        else:
+            raw_stock = await _fetch_business_stock(connection)
+    except (telegram_bot.BotApiError, gift_userbot.UserbotError) as exc:
+        return {"checked": 0, "fixed": 0, "error": str(exc)}
+
+    bank_ids: set[str] = set()
+    for raw in raw_stock:
+        norm = _normalize_owned_gift(raw)
+        if norm:
+            bank_ids.add(norm["owned_gift_id"])
+
+    now = datetime.now(timezone.utc)
+    checked = 0
+    fixed = 0
+
+    # reserved подарки, которых больше нет в банке
+    reserved = await session.scalars(select(VaultGift).where(VaultGift.status == VAULT_RESERVED))
+    for vg in reserved.all():
+        checked += 1
+        if vg.owned_gift_id not in bank_ids:
+            if vg.inventory_id is None:
+                # Нет инвентаря — значит, подарок уже выдан, но статус не обновился
+                vg.status = VAULT_DELIVERED
+                fixed += 1
+            else:
+                # Есть инвентарь — подарок исчез без передачи, освобождаем
+                vg.status = VAULT_AVAILABLE
+                vg.inventory_id = None
+                vg.reserved_at = None
+                fixed += 1
+        elif vg.inventory_id is None:
+            # Резерв без инвентаря дольше 24 ч — освобождаем (клиент не нажал «Получить»)
+            if vg.reserved_at and (now - vg.reserved_at).total_seconds() > 86400:
+                vg.status = VAULT_AVAILABLE
+                vg.reserved_at = None
+                fixed += 1
+
+    # uncertain заявки
+    uncertain = await session.scalars(
+        select(GiftWithdrawal).where(GiftWithdrawal.status == WITHDRAWAL_UNCERTAIN)
+    )
+    for wd in uncertain.all():
+        checked += 1
+        if wd.vault_gift_id:
+            vg = await session.get(VaultGift, wd.vault_gift_id)
+            if vg and vg.owned_gift_id not in bank_ids:
+                wd.status = WITHDRAWAL_DELIVERED
+                wd.detail = None
+                wd.next_attempt_at = None
+                vg.status = VAULT_DELIVERED
+                await session.execute(
+                    delete(InventoryItem).where(InventoryItem.id == wd.inventory_id)
+                )
+                fixed += 1
+
+    await session.commit()
+    return {"checked": checked, "fixed": fixed, "error": ""}
 
 
 # ---------------------------------------------------------------- очередь
 
-async def enqueue(session: AsyncSession, item, user_id: int, gift_name: str) -> GiftWithdrawal:
-    """Ставит предмет в очередь на вывод (идемпотентно)."""
+def _backoff(attempts: int) -> int:
+    return min(FIRST_BACKOFF_SECONDS * max(attempts, 1), MAX_BACKOFF_SECONDS)
+
+
+async def enqueue(
+    session: AsyncSession,
+    item,
+    user_id: int,
+    gift_name: str,
+    vault_gift_id: int | None = None,
+) -> GiftWithdrawal:
+    """Поставить предмет в очередь на вывод (идемпотентно по inventory_id).
+
+    Если передан vault_gift_id — привязываем конкретный зарезервированный
+    подарок к заявке.
+    """
     withdrawal = await session.scalar(
         select(GiftWithdrawal)
         .where(GiftWithdrawal.inventory_id == item.id)
@@ -224,19 +524,20 @@ async def enqueue(session: AsyncSession, item, user_id: int, gift_name: str) -> 
         withdrawal = GiftWithdrawal(
             inventory_id=item.id,
             user_id=user_id,
+            vault_gift_id=vault_gift_id,
             owned_gift_id="",
             gift_name=gift_name,
-            status="queued",
+            status=WITHDRAWAL_QUEUED,
         )
         session.add(withdrawal)
-    elif withdrawal.status == "delivered":
-        # Доставленный подарок повторно не выводится: предмет уже удалён.
+    elif withdrawal.status == WITHDRAWAL_DELIVERED:
         return withdrawal
     else:
-        # Любой другой статус (ошибка, неопределённость) — снова в очередь.
         withdrawal.gift_name = gift_name
-        withdrawal.status = "queued"
+        withdrawal.status = WITHDRAWAL_QUEUED
         withdrawal.detail = None
+        if vault_gift_id is not None:
+            withdrawal.vault_gift_id = vault_gift_id
         withdrawal.owned_gift_id = ""
         withdrawal.attempts = 0
         withdrawal.next_attempt_at = None
@@ -244,12 +545,8 @@ async def enqueue(session: AsyncSession, item, user_id: int, gift_name: str) -> 
     return withdrawal
 
 
-def _backoff(attempts: int) -> int:
-    return min(FIRST_BACKOFF_SECONDS * max(attempts, 1), MAX_BACKOFF_SECONDS)
-
-
 async def _claim(session: AsyncSession, withdrawal_id: int) -> GiftWithdrawal | None:
-    """Занимает строку очереди. Возвращает её или None, если занята/ждёт."""
+    """Занять строку очереди. Вернуть её или None, если занята/ждёт."""
     now = datetime.now(timezone.utc)
     withdrawal = await session.scalar(
         select(GiftWithdrawal)
@@ -258,15 +555,27 @@ async def _claim(session: AsyncSession, withdrawal_id: int) -> GiftWithdrawal | 
     )
     if withdrawal is None:
         return None
-    if withdrawal.status != "queued":
+    if withdrawal.status != WITHDRAWAL_QUEUED:
         return None
     if withdrawal.next_attempt_at is not None and withdrawal.next_attempt_at > now:
         return None
-    withdrawal.status = "processing"
+    withdrawal.status = WITHDRAWAL_PROCESSING
     withdrawal.attempts = (withdrawal.attempts or 0) + 1
     withdrawal.updated_at = now
     await session.flush()
     return withdrawal
+
+
+async def _find_userbot_gift(owned_gift_id: str) -> dict | None:
+    """Найти подарок в стоке userbot по owned_gift_id (msg_id)."""
+    stock = await gift_userbot.stock(force=True)
+    for item in stock:
+        if (
+            item.get("owned_gift_id") == owned_gift_id
+            and item.get("kind") == "unique"
+        ):
+            return item
+    return None
 
 
 async def _deliver(
@@ -274,159 +583,187 @@ async def _deliver(
     withdrawal: GiftWithdrawal,
     backend_name: str,
     connection: TelegramBusinessConnection | None,
-    stock: list[dict],
     recipient_id: int,
     recipient_username: str | None,
 ) -> str:
-    """Передаёт подарок из банка. Возвращает новый статус."""
-    owned = transferable_gift(stock, withdrawal.gift_name)
-    if owned is None:
-        if _has_regular(stock, withdrawal.gift_name):
-            withdrawal.status = "failed"
+    """Передать зарезервированный подарок игроку. Вернуть новый статус.
+
+    Использует конкретный owned_gift_id из VaultGift — не ищет по названию.
+    """
+    vault_gift = None
+    if withdrawal.vault_gift_id:
+        vault_gift = await session.get(VaultGift, withdrawal.vault_gift_id)
+
+    if vault_gift is None:
+        # Нет зарезервированного подарка — пробуем зарезервировать сейчас
+        vault_gift = await reserve_gift(session, withdrawal.user_id, withdrawal.gift_name)
+        if vault_gift is None:
+            withdrawal.status = WITHDRAWAL_QUEUED
             withdrawal.detail = (
-                "Обычный подарок нельзя передать: Telegram разрешает передачу "
-                "только коллекционных (NFT) подарков. Нужен апгрейд до NFT."
+                "Нет этого подарка в банке. Ожидайте пополнения стока."
             )
-            withdrawal.updated_at = datetime.now(timezone.utc)
+            withdrawal.next_attempt_at = datetime.now(timezone.utc) + timedelta(
+                seconds=_backoff(withdrawal.attempts)
+            )
             await session.flush()
-            return "failed"
-        withdrawal.status = "queued"
-        withdrawal.detail = None
-        withdrawal.next_attempt_at = datetime.now(timezone.utc) + timedelta(
-            seconds=_backoff(withdrawal.attempts)
-        )
-        withdrawal.updated_at = datetime.now(timezone.utc)
-        await session.flush()
-        return "queued"
+            return WITHDRAWAL_QUEUED
+        withdrawal.vault_gift_id = vault_gift.id
 
-    if int(owned.get("transfer_star_count") or 0) > 0:
-        withdrawal.status = "failed"
+    owned_gift_id = vault_gift.owned_gift_id
+    now = datetime.now(timezone.utc)
+
+    # Проверяем возможность передачи
+    if not vault_gift.can_be_transferred:
+        withdrawal.status = WITHDRAWAL_FAILED
         withdrawal.detail = (
-            f"Передача стоит {owned['transfer_star_count']} Stars. "
-            "Бесплатная передача недоступна."
+            "Этот подарок нельзя передать: ограничение Telegram "
+            "(не коллекционный или заблокирован для передачи)."
         )
-        withdrawal.updated_at = datetime.now(timezone.utc)
         await session.flush()
-        return "failed"
+        return WITHDRAWAL_FAILED
 
-    if not gift_ready(owned):
-        withdrawal.status = "queued"
-        withdrawal.detail = None
-        withdrawal.next_attempt_at = datetime.now(timezone.utc) + timedelta(
+    if vault_gift.next_transfer_date and vault_gift.next_transfer_date > now:
+        withdrawal.status = WITHDRAWAL_QUEUED
+        withdrawal.detail = (
+            f"Подарок можно передать после "
+            f"{vault_gift.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
+        )
+        withdrawal.next_attempt_at = now + timedelta(
             seconds=_backoff(withdrawal.attempts)
         )
-        withdrawal.updated_at = datetime.now(timezone.utc)
         await session.flush()
-        return "queued"
+        return WITHDRAWAL_QUEUED
 
-    owned_gift_id = str(owned.get("owned_gift_id") or "")
-    if not owned_gift_id:
-        withdrawal.status = "queued"
-        withdrawal.detail = "Telegram не вернул id подарка"
-        withdrawal.next_attempt_at = datetime.now(timezone.utc) + timedelta(
-            seconds=_backoff(withdrawal.attempts)
+    transfer_star_count = int(vault_gift.transfer_star_count or 0)
+    if transfer_star_count > VAULT_TRANSFER_STAR_LIMIT:
+        withdrawal.status = WITHDRAWAL_FAILED
+        withdrawal.detail = (
+            f"Передача стоит {transfer_star_count} Stars. "
+            f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}. "
+            "Тратить звёзды банка не разрешено без явной настройки."
         )
-        withdrawal.updated_at = datetime.now(timezone.utc)
         await session.flush()
-        return "queued"
+        return WITHDRAWAL_FAILED
 
     withdrawal.owned_gift_id = owned_gift_id
-    withdrawal.updated_at = datetime.now(timezone.utc)
     await session.flush()
 
     try:
         if backend_name == "userbot":
-            await gift_userbot.transfer(owned, recipient_username or recipient_id)
+            item = await _find_userbot_gift(owned_gift_id)
+            if item is None:
+                raise gift_userbot.UserbotError(
+                    "Подарок не найден в стоке userbot", permanent=True
+                )
+            await gift_userbot.transfer(item, recipient_username or recipient_id)
         else:
             await telegram_bot.transfer_business_gift(
                 business_connection_id=connection.id,
                 owned_gift_id=owned_gift_id,
                 recipient_id=recipient_id,
+                star_count=transfer_star_count if transfer_star_count > 0 else 0,
             )
     except (telegram_bot.BotApiError, gift_userbot.UserbotError) as exc:
         # Таймаут мог случиться уже после передачи: не повторяем вслепую.
         permanent = bool(getattr(exc, "permanent", False))
         if permanent:
-            status = "failed"
+            status = WITHDRAWAL_FAILED
         elif exc.uncertain:
-            status = "uncertain"
+            status = WITHDRAWAL_UNCERTAIN
         else:
-            status = "queued"
+            status = WITHDRAWAL_QUEUED
         withdrawal.status = status
         withdrawal.detail = str(exc)[:500]
-        withdrawal.owned_gift_id = ""
         withdrawal.next_attempt_at = (
             None
             if (exc.uncertain or permanent)
-            else datetime.now(timezone.utc) + timedelta(seconds=_backoff(withdrawal.attempts))
+            else datetime.now(timezone.utc) + timedelta(
+                seconds=_backoff(withdrawal.attempts)
+            )
         )
-        withdrawal.updated_at = datetime.now(timezone.utc)
         await session.flush()
+        log.warning(
+            "vault: transfer %s -> %s failed: %s (status=%s)",
+            owned_gift_id,
+            recipient_id,
+            exc,
+            status,
+        )
         return status
 
-    # Подарок ушёл к игроку — предмет больше не принадлежит банку и нам.
+    # Подарок ушёл к игроку
+    if transfer_star_count > 0:
+        log.info(
+            "vault: spent %d Stars for transfer of %s to %s",
+            transfer_star_count,
+            owned_gift_id,
+            recipient_id,
+        )
+
+    vault_gift.status = VAULT_DELIVERED
     await session.execute(
         delete(InventoryItem).where(InventoryItem.id == withdrawal.inventory_id)
     )
-    # В этом проходе подарок уже израсходован — не отдаём его повторно.
-    try:
-        stock.remove(owned)
-    except ValueError:
-        pass
-    withdrawal.status = "delivered"
+    withdrawal.status = WITHDRAWAL_DELIVERED
     withdrawal.detail = None
     withdrawal.next_attempt_at = None
-    withdrawal.updated_at = datetime.now(timezone.utc)
     await session.flush()
-    return "delivered"
+    log.info(
+        "vault: delivered %s to %s", owned_gift_id, recipient_id
+    )
+    return WITHDRAWAL_DELIVERED
 
+
+# ---------------------------------------------------------------- проход очереди
 
 async def run_pass(limit: int = BATCH_SIZE) -> dict:
     """Один проход очереди. Никогда не бросает исключений."""
     async with _pass_lock:
-        counters = {"delivered": 0, "queued": 0, "failed": 0, "skipped": 0}
+        counters = {
+            "delivered": 0,
+            "queued": 0,
+            "failed": 0,
+            "uncertain": 0,
+            "skipped": 0,
+        }
         if not vault_configured():
             return counters
         async with SessionLocal() as session:
             backend_name, connection = await backend(session)
             if backend_name is None:
                 return counters
-            try:
-                stock = await bank_stock(backend_name, connection)
-            except (telegram_bot.BotApiError, gift_userbot.UserbotError) as exc:
-                log.warning("vault: не удалось загрузить банк: %s", exc)
-                return counters
 
             rows = list(
                 await session.scalars(
-                    select(GiftWithdrawal)
-                    .where(GiftWithdrawal.status == "queued")
-                    .order_by(GiftWithdrawal.created_at)
-                    .limit(limit)
-                    .with_for_update(skip_locked=True)
+                    _row_lock(
+                        select(GiftWithdrawal)
+                        .where(GiftWithdrawal.status == WITHDRAWAL_QUEUED)
+                        .order_by(GiftWithdrawal.created_at)
+                        .limit(limit),
+                        skip_locked=True,
+                    )
                 )
             )
             if not rows:
                 return counters
 
-            row_ids = [(row.id, row.user_id) for row in rows]
-            for withdrawal_id, user_id in row_ids:
+            for withdrawal in rows:
                 recipient = (
                     await session.execute(
-                        select(User.telegram_id, User.username).where(User.id == user_id)
+                        select(User.telegram_id, User.username).where(
+                            User.id == withdrawal.user_id
+                        )
                     )
                 ).first()
                 if recipient is None:
-                    withdrawal = await session.get(GiftWithdrawal, withdrawal_id)
-                    if withdrawal is not None:
-                        withdrawal.status = "failed"
-                        withdrawal.detail = "Игрок не найден"
-                        withdrawal.updated_at = datetime.now(timezone.utc)
-                        await session.commit()
+                    withdrawal.status = WITHDRAWAL_FAILED
+                    withdrawal.detail = "Игрок не найден"
+                    withdrawal.updated_at = datetime.now(timezone.utc)
+                    await session.commit()
                     counters["failed"] += 1
                     continue
                 recipient_id, recipient_username = recipient
-                claimed = await _claim(session, withdrawal_id)
+                claimed = await _claim(session, withdrawal.id)
                 if claimed is None:
                     counters["skipped"] += 1
                     await session.rollback()
@@ -437,20 +774,21 @@ async def run_pass(limit: int = BATCH_SIZE) -> dict:
                         claimed,
                         backend_name,
                         connection,
-                        stock,
                         int(recipient_id),
                         recipient_username,
                     )
                     await session.commit()
-                except Exception:  # noqa: BLE001 — одна заявка не должна ронять проход
+                except Exception:  # noqa: BLE001 — одна заявка не роняет проход
                     await session.rollback()
-                    log.exception("vault: заявка %s не обработана", withdrawal_id)
+                    log.exception("vault: заявка %s не обработана", withdrawal.id)
                     counters["failed"] += 1
                     continue
-                if status == "delivered":
+                if status == WITHDRAWAL_DELIVERED:
                     counters["delivered"] += 1
-                elif status == "failed":
+                elif status == WITHDRAWAL_FAILED:
                     counters["failed"] += 1
+                elif status == WITHDRAWAL_UNCERTAIN:
+                    counters["uncertain"] += 1
                 else:
                     counters["queued"] += 1
         return counters
@@ -464,16 +802,14 @@ async def process_one(withdrawal_id: int) -> str | None:
         backend_name, connection = await backend(session)
         if backend_name is None:
             return None
-        try:
-            stock = await bank_stock(backend_name, connection)
-        except (telegram_bot.BotApiError, gift_userbot.UserbotError):
-            return None
         current = await session.get(GiftWithdrawal, withdrawal_id)
         if current is None:
             return None
         recipient = (
             await session.execute(
-                select(User.telegram_id, User.username).where(User.id == current.user_id)
+                select(User.telegram_id, User.username).where(
+                    User.id == current.user_id
+                )
             )
         ).first()
         if recipient is None:
@@ -490,7 +826,6 @@ async def process_one(withdrawal_id: int) -> str | None:
                 claimed,
                 backend_name,
                 connection,
-                stock,
                 int(recipient_id),
                 recipient_username,
             )
@@ -502,12 +837,20 @@ async def process_one(withdrawal_id: int) -> str | None:
         return status
 
 
+# ---------------------------------------------------------------- воркер
+
 async def worker_loop() -> None:
-    """Фоновый воркер: пока есть очередь — подарки уходят сами."""
+    """Фоновый воркер: разбирает очередь и периодически синхронизирует сток."""
     log.info("vault worker started (poll=%ss)", POLL_SECONDS)
     while True:
         try:
             await run_pass()
+            # Периодическая синхронизация стока банка
+            global _last_sync
+            now = time.monotonic()
+            if now - _last_sync >= VAULT_SYNC_INTERVAL_SECONDS:
+                async with SessionLocal() as session:
+                    await sync_vault_stock(session)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — воркер не должен умирать
@@ -515,7 +858,7 @@ async def worker_loop() -> None:
         await asyncio.sleep(POLL_SECONDS)
 
 
-def start_worker() -> asyncio.Task:
+async def start_worker() -> asyncio.Task:
     global _worker_task
     if _worker_task is None or _worker_task.done():
         _worker_task = asyncio.create_task(worker_loop())
@@ -541,7 +884,13 @@ async def queue_stats(session: AsyncSession) -> dict:
             GiftWithdrawal.status
         )
     )
-    stats = {"queued": 0, "processing": 0, "delivered": 0, "failed": 0, "uncertain": 0}
+    stats = {
+        "queued": 0,
+        "processing": 0,
+        "delivered": 0,
+        "failed": 0,
+        "uncertain": 0,
+    }
     for status, count in rows.all():
         stats[status] = int(count)
     stats["pending"] = stats["queued"] + stats["processing"]
@@ -554,25 +903,47 @@ async def vault_status(session: AsyncSession) -> dict:
     stats = await queue_stats(session)
     ready = backend_name is not None
 
+    # Статистика VaultGift
+    vg_stats = await session.execute(
+        select(VaultGift.status, func.count(VaultGift.id)).group_by(VaultGift.status)
+    )
+    vg_counts: dict[str, int] = {row[0]: int(row[1]) for row in vg_stats.all()}
+
     stock: list[dict] = []
     stock_error = ""
     if backend_name is not None:
         try:
-            stock = await bank_stock(backend_name, connection)
+            if backend_name == "userbot":
+                stock = await gift_userbot.stock(force=True)
+            else:
+                stock = await _fetch_business_stock(connection)
         except (telegram_bot.BotApiError, gift_userbot.UserbotError) as exc:
             stock_error = str(exc)
 
     names: dict[str, int] = {}
     for owned in stock:
-        gift = owned.get("gift") if isinstance(owned.get("gift"), dict) else {}
-        label = str(gift.get("base_name") or gift.get("title") or "—")
-        if transferable_gift([owned], label) is not None:
-            names[label] = names.get(label, 0) + 1
+        norm = _normalize_owned_gift(owned)
+        if norm is None or norm["kind"] != "unique":
+            continue
+        if not norm["can_be_transferred"]:
+            continue
+        if norm["transfer_star_count"] > 0:
+            continue
+        nt = norm["next_transfer_date"]
+        if nt and nt > datetime.now(timezone.utc):
+            continue
+        label = norm["title"] or norm["base_name"] or "—"
+        names[label] = names.get(label, 0) + 1
 
     available = sorted(
         ({"name": name, "count": count} for name, count in names.items()),
         key=lambda entry: entry["name"],
     )
+
+    last_sync_dt = (
+        datetime.fromtimestamp(_last_sync, tz=timezone.utc) if _last_sync else None
+    )
+
     return {
         "owner_configured": vault_configured(),
         "owner_id": vault_owner_id(),
@@ -598,17 +969,28 @@ async def vault_status(session: AsyncSession) -> dict:
             else None
         ),
         "gifts_in_bank": len(stock),
+        "vault_gifts": {
+            "available": vg_counts.get(VAULT_AVAILABLE, 0),
+            "reserved": vg_counts.get(VAULT_RESERVED, 0),
+            "delivered": vg_counts.get(VAULT_DELIVERED, 0),
+            "missing": vg_counts.get(VAULT_MISSING, 0),
+        },
         "available_gifts": available[:60],
         "stock_error": stock_error,
         "queue": stats,
         "poll_seconds": POLL_SECONDS,
+        "last_sync_at": last_sync_dt.isoformat() if last_sync_dt else None,
+        "sync_interval_seconds": VAULT_SYNC_INTERVAL_SECONDS,
+        "transfer_star_limit": VAULT_TRANSFER_STAR_LIMIT,
     }
 
 
 async def vault_flags(session: AsyncSession) -> dict:
-    """Дешёвые флаки банка без обращений к Telegram — для healthcheck."""
+    """Дешёвые флаги банка без обращений к Telegram — для healthcheck."""
     backend_name, _connection = await backend(session)
     stats = await queue_stats(session)
+    # Синхронизируем сток если прошёл интервал (лёгкая операция, без Telegram)
+    vg_total = await session.scalar(select(func.count(VaultGift.id)))
     return {
         "owner_configured": vault_configured(),
         "backend": backend_name or "none",
@@ -617,6 +999,7 @@ async def vault_flags(session: AsyncSession) -> dict:
         "bank_connected": backend_name is not None,
         "bank_ready": backend_name is not None,
         "queue_pending": stats["pending"],
+        "vault_gifts_total": int(vg_total or 0),
     }
 
 

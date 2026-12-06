@@ -19,6 +19,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -167,6 +168,56 @@ class TelegramBusinessConnection(Base):
     )
 
 
+class VaultGift(Base):
+    """Зеркало стока банка подарков: каждый реальный подарок в Telegram-аккаунте-банке.
+
+    Каждая строка — один конкретный экземпляр подарка с owned_gift_id.
+    Поддерживаются обычные (regular) и коллекционные (unique) подарки.
+    """
+
+    __tablename__ = "vault_gifts"
+    __table_args__ = (
+        Index("ix_vault_gifts_status_base", "status", "base_name"),
+        Index("ix_vault_gifts_inventory", "inventory_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owned_gift_id: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # "regular" | "unique"
+    base_name: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    title: Mapped[str | None] = mapped_column(String, nullable=True)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    symbol: Mapped[str | None] = mapped_column(String, nullable=True)
+    backdrop: Mapped[str | None] = mapped_column(String, nullable=True)
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    can_be_transferred: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    transfer_star_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_transfer_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, default="available", index=True
+    )
+    # available | reserved | delivered | missing
+    reserved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    inventory_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inventory.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    raw_json: Mapped[str | None] = mapped_column(String, nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class GiftWithdrawal(Base):
     """Idempotency and audit record for a real Telegram gift transfer."""
 
@@ -177,6 +228,9 @@ class GiftWithdrawal(Base):
     inventory_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    vault_gift_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vault_gifts.id", ondelete="SET NULL"), index=True, nullable=True
     )
     owned_gift_id: Mapped[str] = mapped_column(String, nullable=False)
     gift_name: Mapped[str] = mapped_column(String, nullable=False)
@@ -552,7 +606,7 @@ async def _migrate_game_return_factor(connection) -> None:
 
 
 async def _migrate_gift_withdrawals(connection) -> None:
-    """Догоняем схему очереди выводов: attempts и next_attempt_at."""
+    """Догоняем схему очереди выводов: attempts, next_attempt_at, vault_gift_id."""
     if connection.dialect.name == "postgresql":
         await connection.execute(text(
             "ALTER TABLE gift_withdrawals "
@@ -561,6 +615,11 @@ async def _migrate_gift_withdrawals(connection) -> None:
         await connection.execute(text(
             "ALTER TABLE gift_withdrawals "
             "ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ"
+        ))
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals "
+            "ADD COLUMN IF NOT EXISTS vault_gift_id INTEGER "
+            "REFERENCES vault_gifts(id) ON DELETE SET NULL"
         ))
         return
     rows = (await connection.execute(text("PRAGMA table_info(gift_withdrawals)"))).all()
@@ -572,6 +631,10 @@ async def _migrate_gift_withdrawals(connection) -> None:
     if "next_attempt_at" not in existing:
         await connection.execute(text(
             "ALTER TABLE gift_withdrawals ADD COLUMN next_attempt_at DATETIME"
+        ))
+    if "vault_gift_id" not in existing:
+        await connection.execute(text(
+            "ALTER TABLE gift_withdrawals ADD COLUMN vault_gift_id INTEGER"
         ))
 
 
