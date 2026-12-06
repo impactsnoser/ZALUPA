@@ -112,12 +112,19 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Множитель удачи для кейсов (1.0 = обычные шансы).
     luck_multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    # Реферальный код пользователя (уникальный, генерируется при регистрации).
+    ref_code: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
+    # ID пользователя-пригласившего (для реферальной системы).
+    referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     inventory: Mapped[list["InventoryItem"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    referrals: Mapped[list["User"]] = relationship(
+        "User", backref="referrer", remote_side=[id]
     )
 
 
@@ -563,7 +570,7 @@ async def _migrate_users(connection) -> None:
     """Догоняем схему users для баз до появления админ-панели.
 
     create_all не меняет существующие таблицы, поэтому добавляем колонки
-    is_admin и luck_multiplier вручную. Миграция идемпотентная.
+    is_admin, luck_multiplier, ref_code, referred_by вручную. Миграция идемпотентная.
     """
     if connection.dialect.name == "postgresql":
         await connection.execute(
@@ -571,7 +578,9 @@ async def _migrate_users(connection) -> None:
                 """
                 ALTER TABLE users
                 ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE,
-                ADD COLUMN IF NOT EXISTS luck_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0
+                ADD COLUMN IF NOT EXISTS luck_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+                ADD COLUMN IF NOT EXISTS ref_code VARCHAR UNIQUE,
+                ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id)
                 """
             )
         )
@@ -585,6 +594,17 @@ async def _migrate_users(connection) -> None:
         if "luck_multiplier" not in existing:
             await connection.execute(
                 text("ALTER TABLE users ADD COLUMN luck_multiplier FLOAT NOT NULL DEFAULT 1.0")
+            )
+        if "ref_code" not in existing:
+            await connection.execute(
+                text("ALTER TABLE users ADD COLUMN ref_code VARCHAR")
+            )
+            await connection.execute(
+                text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_ref_code ON users(ref_code)")
+            )
+        if "referred_by" not in existing:
+            await connection.execute(
+                text("ALTER TABLE users ADD COLUMN referred_by INTEGER REFERENCES users(id)")
             )
 
 

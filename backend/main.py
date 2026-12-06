@@ -252,6 +252,9 @@ async def get_user(
         "balance_ton": round(user.balance_stars / STARS_PER_TON, 2),
         "stars_per_ton": STARS_PER_TON,
         "created_at": user.created_at,
+        "ref_code": user.ref_code,
+        "ref_link": f"https://t.me/PresentKleinbot?start={user.ref_code}" if user.ref_code else None,
+        "referred_by": user.referred_by,
         "inventory": [
             _inventory_dict(item, nft_names)
             for item in sorted(user.inventory, key=lambda item: item.id)
@@ -268,8 +271,26 @@ async def register(
     """Идемпотентная регистрация: создаёт юзера и выдаёт стартовый подарок.
 
     Нужна, чтобы новый Telegram-пользователь не получал 404 и не уходил в демо-режим.
+    Также обрабатывает реферальный код из start_param (приглашение друга).
     """
     verify_telegram_id(req.telegram_id, init_data)
+
+    # Извлекаем start_param из init_data для реферальной системы
+    referrer_id = None
+    if init_data:
+        try:
+            pairs = parse_qs(init_data)
+            start_param = pairs.get("start_param", [None])[0]
+            if start_param:
+                # Ищем пользователя по реферальному коду
+                referrer = await session.scalar(
+                    select(User).where(User.ref_code == start_param)
+                )
+                if referrer and referrer.telegram_id != req.telegram_id:
+                    referrer_id = referrer.id
+        except Exception:
+            # Игнорируем ошибки парсинга — реферал не критичен
+            pass
 
     try:
         async with session.begin():
@@ -285,10 +306,23 @@ async def register(
                     existing.username = clean_username
                 return {"telegram_id": req.telegram_id, "created": False}
 
+            # Генерируем уникальный реферальный код
+            ref_code = None
+            for _ in range(10):
+                candidate = secrets.token_urlsafe(8)[:10]
+                exists = await session.scalar(
+                    select(User.id).where(User.ref_code == candidate)
+                )
+                if not exists:
+                    ref_code = candidate
+                    break
+
             user = User(
                 telegram_id=req.telegram_id,
                 username=clean_username,
                 balance_stars=WELCOME_STARS,
+                ref_code=ref_code,
+                referred_by=referrer_id,
             )
             session.add(user)
             await session.flush()

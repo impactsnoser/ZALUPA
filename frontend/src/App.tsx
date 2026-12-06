@@ -26,7 +26,7 @@ function initialTab(): Tab {
   return requested === "games" || requested === "friends" || requested === "profile" ? requested : "cases";
 }
 
-const REF_LINK = "https://t.me/nexora?start=8472";
+const DEFAULT_REF_LINK = "https://t.me/PresentKleinbot?start=8472";
 const TABS: { id: Tab; label: string }[] = [
   { id: "cases", label: "Кейсы" },
   { id: "games", label: "Игры" },
@@ -86,6 +86,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [globalReturnFactor, setGlobalReturnFactor] = useState(0.8);
+  const [refLink, setRefLink] = useState<string>(DEFAULT_REF_LINK);
 
   const tgUser = tg?.initDataUnsafe?.user;
   const fullName = [tgUser?.first_name, tgUser?.last_name].filter(Boolean).join(" ").trim();
@@ -95,7 +96,7 @@ export default function App() {
   const level = 1 + Math.floor(played / 5);
   const levelProgress = ((played % 5) / 5) * 100;
 
-  const link = useMemo(() => REF_LINK, []);
+  const link = useMemo(() => refLink, [refLink]);
 
   const applyWallet = useCallback((wallet: Wallet) => {
     setBalance(wallet.balance_ton);
@@ -105,6 +106,7 @@ export default function App() {
     setActivityCount(wallet.activity_count ?? wallet.transactions.filter((t) => t.amount_stars < 0).length);
     setBestDrop(wallet.best_drop ?? null);
     setFavoriteCase(wallet.favorite_case ?? null);
+    if (wallet.ref_link) setRefLink(wallet.ref_link);
     // История тоже живёт на сервере: после перезагрузки она не пропадёт.
     setTransactions(
       wallet.transactions.map((t) => ({

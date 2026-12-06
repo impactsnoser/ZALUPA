@@ -361,6 +361,9 @@ async def get_wallet(
         "activity_count": int(activity_count or 0),
         "best_drop": best_drop,
         "favorite_case": favorite_case,
+        "ref_code": user.ref_code,
+        "ref_link": f"https://t.me/PresentKleinbot?start={user.ref_code}" if user.ref_code else None,
+        "referred_by": user.referred_by,
         "transactions": [_tx_dict(tx) for tx in transactions],
     }
 

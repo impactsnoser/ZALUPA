@@ -97,6 +97,9 @@ export interface Wallet {
   activity_count: number;
   best_drop?: BestDrop | null;
   favorite_case?: FavoriteCase | null;
+  ref_code?: string | null;
+  ref_link?: string | null;
+  referred_by?: number | null;
   transactions: WalletTransaction[];
 }
 
