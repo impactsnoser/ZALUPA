@@ -179,7 +179,7 @@ export default function App() {
   async function invite() {
     if (navigator.share) {
       try {
-        await navigator.share({ title: "NEXORA", text: "Заходи в NEXORA", url: link });
+        await navigator.share({ title: "PresentKlein", text: "Заходи в PresentKlein", url: link });
       } catch {
         /* отменено */
       }

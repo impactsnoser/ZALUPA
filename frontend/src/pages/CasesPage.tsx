@@ -70,7 +70,7 @@ function LiveTicker() {
     <div className="ticker" aria-label="Последние выигрыши">
       <div className="ticker-track">
         {wins.length === 0 ? (
-          <span className="drop"><i /><b>NEXORA</b>Ждём первых выигрышей<Ton size={12} />0</span>
+          <span className="drop"><i /><b>PresentKlein</b>Ждём первых выигрышей<Ton size={12} />0</span>
         ) : (
           <>
             {row("a")}

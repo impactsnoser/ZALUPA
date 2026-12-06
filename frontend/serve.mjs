@@ -112,5 +112,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`NEXORA frontend and API proxy listening on ${HOST}:${PORT}`);
+  console.log(`PresentKlein frontend and API proxy listening on ${HOST}:${PORT}`);
 });

@@ -100,7 +100,7 @@ async def _get_client():
                 StringSession(TELEGRAM_USER_SESSION),
                 TELEGRAM_API_ID,
                 TELEGRAM_API_HASH,
-                device_model="NEXORA Vault",
+                device_model="PresentKlein Vault",
                 system_version="1.0",
                 app_version="1.0",
             )

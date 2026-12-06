@@ -458,7 +458,7 @@ async def deposit_stars(
 
     try:
         invoice_link = await telegram_bot.create_stars_invoice_link(
-            title="Пополнение NEXORA",
+            title="Пополнение PresentKlein",
             description=f"{req.stars} ⭐ на единый баланс",
             payload=payment_data["payload"],
             stars=req.stars,

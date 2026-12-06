@@ -38,7 +38,7 @@ export default function InfoModal({
       {title === "Промокод" && (
         <div className="promo-sheet">
           <div className="promo-sheet-art" aria-hidden="true">🎁</div>
-          <b>Промокоды NEXORA</b>
+          <b>Промокоды PresentKlein</b>
           <p>
             Коды выдаются в Telegram-канале проекта и в розыгрышах. Активация
             промокодов появится в профиле в ближайшем обновлении.

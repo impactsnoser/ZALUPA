@@ -5,7 +5,7 @@
  * Значит переменную нужно задать в настройках фронтенд-сервиса Railway и пересобрать.
  *
  * Порядок поиска:
- *   1. window.__NEXORA_API_URL__ — рантайм-переопределение (если понадобится);
+ *   1. window.__PRESENTKLEIN_API_URL__ — рантайм-переопределение (если понадобится);
  *   2. VITE_API_URL из окружения сборки;
  *   3. localhost — только для локальной разработки.
  */
@@ -19,7 +19,7 @@ const RETRY_DELAY_MS = 2_000;
 declare global {
   interface Window {
     /** Позволяет задать адрес API без пересборки бандла. */
-    __NEXORA_API_URL__?: string;
+    __PRESENTKLEIN_API_URL__?: string;
   }
 }
 
@@ -33,7 +33,7 @@ function resolveApiUrl(): string {
   ) {
     return "";
   }
-  const fromWindow = typeof window !== "undefined" ? window.__NEXORA_API_URL__ : undefined;
+  const fromWindow = typeof window !== "undefined" ? window.__PRESENTKLEIN_API_URL__ : undefined;
   const raw = (fromWindow || import.meta.env.VITE_API_URL || "").trim();
   if (raw) return raw.replace(/\/+$/, "");
   return DEFAULT_API_URL;
