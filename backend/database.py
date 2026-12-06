@@ -89,7 +89,7 @@ DATABASE_URL = _database_url()
 
 _engine_kwargs: dict = {"pool_pre_ping": True}
 if DATABASE_URL.startswith("postgresql"):
-    _engine_kwargs.update(pool_size=5, max_overflow=5)
+    _engine_kwargs.update(pool_size=10, max_overflow=10)
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
@@ -140,6 +140,10 @@ class Gift(Base):
 
 class InventoryItem(Base):
     __tablename__ = "inventory"
+    __table_args__ = (
+        Index("ix_inventory_user_id", "user_id"),
+        Index("ix_inventory_user_gift", "user_id", "gift_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -260,6 +264,9 @@ class LiveWin(Base):
     """Публичная лента последних выигрышей: реальный ник и приз."""
 
     __tablename__ = "live_wins"
+    __table_args__ = (
+        Index("ix_live_wins_user_value", "telegram_id", "value_stars"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
@@ -295,6 +302,11 @@ class WalletTransaction(Base):
     """История движения единого баланса (в звёздах)."""
 
     __tablename__ = "wallet_transactions"
+    __table_args__ = (
+        Index("ix_wallet_transactions_user_kind", "user_id", "kind"),
+        Index("ix_wallet_transactions_user_label", "user_id", "label"),
+        Index("ix_wallet_transactions_user_created", "user_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(

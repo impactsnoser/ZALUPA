@@ -11,6 +11,7 @@ import base64
 import hmac
 import logging
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -53,6 +54,26 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
 WEBHOOK_PATH = "/telegram/webhook"
+
+# Простой кэш кошелька: user_id -> (wallet_dict, timestamp)
+# TTL 2 секунды — сглаживает повторные запросы при рендере UI
+_wallet_cache: dict[int, tuple[dict, float]] = {}
+_WALLET_CACHE_TTL = 2.0
+
+
+def _cache_get(user_id: int) -> dict | None:
+    entry = _wallet_cache.get(user_id)
+    if entry and time.time() - entry[1] < _WALLET_CACHE_TTL:
+        return entry[0]
+    return None
+
+
+def _cache_set(user_id: int, wallet: dict) -> None:
+    _wallet_cache[user_id] = (wallet, time.time())
+
+
+def _cache_invalidate(user_id: int) -> None:
+    _wallet_cache.pop(user_id, None)
 
 
 # ---------------------------------------------------------------- модели API
@@ -178,6 +199,7 @@ async def _credit_payment(
         label=label,
         reference=payment.payload,
     )
+    _cache_invalidate(user.telegram_id)
 
 
 def _is_expired(payment: Payment) -> bool:
@@ -278,6 +300,11 @@ async def get_wallet(
     verify_telegram_id(telegram_id, init_data)
     user = await _user_by_telegram_id(session, telegram_id)
 
+    # Кэш: отдаём из памяти, если свежее 2 сек
+    cached = _cache_get(user.id)
+    if cached:
+        return cached
+
     transactions = (
         await session.scalars(
             select(WalletTransaction)
@@ -350,7 +377,7 @@ async def get_wallet(
                 "opens": int(case_row.opens),
             }
 
-    return {
+    result = {
         "telegram_id": user.telegram_id,
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
@@ -366,6 +393,8 @@ async def get_wallet(
         "referred_by": user.referred_by,
         "transactions": [_tx_dict(tx) for tx in transactions],
     }
+    _cache_set(user.id, result)
+    return result
 
 
 @router.post("/wallet/spend")
@@ -390,6 +419,7 @@ async def spend(
             label=req.label,
         )
 
+    _cache_invalidate(req.telegram_id)
     return {
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
@@ -416,6 +446,7 @@ async def credit(
             label=req.label,
         )
 
+    _cache_invalidate(req.telegram_id)
     return {
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),

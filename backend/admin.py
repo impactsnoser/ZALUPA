@@ -26,7 +26,7 @@ from game_settings import (
     get_global_return_factor,
 )
 from telegram_auth import get_init_data, verify_telegram_id
-from wallet import _add_transaction
+from wallet import _add_transaction, _cache_invalidate
 
 router = APIRouter(prefix="/api/admin")
 
@@ -202,6 +202,7 @@ async def add_user_balance(
         reference=f"admin:{admin.telegram_id}" if admin is not None else "admin:env",
     )
     await session.commit()
+    _cache_invalidate(target.telegram_id)
     return {"ok": True, "user": _user_dict(target)}
 
 

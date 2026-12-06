@@ -49,7 +49,7 @@ import gift_userbot
 import live_feed
 from admin import router as admin_router
 from games import router as games_router
-from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton
+from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton, _cache_invalidate
 
 MARGIN_COEF = 0.92          # маржа 8%
 RNG_PRECISION = 1_000_000   # точность броска
@@ -387,6 +387,7 @@ async def sell_inventory_item(
             label=f"Продажа: {item_name}",
         )
 
+    _cache_invalidate(req.telegram_id)
     return {
         "sold_stars": sell_stars,
         "sold_ton": stars_to_ton(sell_stars),
@@ -434,6 +435,7 @@ async def sell_all_inventory(
             label=f"Продажа всего инвентаря ({len(items)} предметов)",
         )
 
+    _cache_invalidate(req.telegram_id)
     return {
         "sold_count": len(items),
         "sold_stars": sold_stars,
