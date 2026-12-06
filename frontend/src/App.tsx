@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, Suspense, lazy } from "react";
 import { api, type FavoriteCase, type SellResult, type Wallet, type BestDrop } from "./api";
 import { fmt } from "./lib/format";
 import { getTelegramId, tg } from "./telegram";
@@ -11,13 +11,15 @@ import CaseModal from "./modals/CaseModal";
 import DepositModal from "./modals/DepositModal";
 import AdminModal from "./modals/AdminModal";
 import InfoModal, { type Transaction } from "./modals/InfoModal";
-import UpgradeGame from "./games/UpgradeGame";
-import CraftGame from "./games/CraftGame";
-import RocketGame from "./games/RocketGame";
-import MinesGame from "./games/MinesGame";
-import SnowfallGame from "./games/SnowfallGame";
-import CaseBattleGame from "./games/CaseBattleGame";
 import BrandIntro from "./ui/BrandIntro";
+
+// Lazy load games — reduce initial bundle
+const UpgradeGame = lazy(() => import("./games/UpgradeGame"));
+const CraftGame = lazy(() => import("./games/CraftGame"));
+const RocketGame = lazy(() => import("./games/RocketGame"));
+const MinesGame = lazy(() => import("./games/MinesGame"));
+const SnowfallGame = lazy(() => import("./games/SnowfallGame"));
+const CaseBattleGame = lazy(() => import("./games/CaseBattleGame"));
 
 type Tab = "cases" | "games" | "friends" | "profile";
 
@@ -299,33 +301,35 @@ export default function App() {
             </div>
           </header>
           <div className="play-body">
-            {game === "Апгрейд" && <UpgradeGame starsPerTon={starsPerTon} />}
-            {game === "Крафт" && (
-              <CraftGame
-                telegramId={getTelegramId()}
-                starsPerTon={starsPerTon}
-                onChanged={refreshWallet}
-              />
-            )}
-            {game === "Ракетка" && <RocketGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
-            {game === "Мины" && <MinesGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
-            {game === "Ледяная шахта" && (
-              <SnowfallGame
-                balance={balance}
-                starsPerTon={starsPerTon}
-                onBalance={(stars, ton) => { setBalance(ton); }}
-                onChanged={refreshWallet}
-                onDeposit={() => setDepositOpen(true)}
-              />
-            )}
-            {game === "Битва кейсов" && (
-              <CaseBattleGame
-                telegramId={getTelegramId()}
-                starsPerTon={starsPerTon}
-                onDeposit={() => setDepositOpen(true)}
-                onChanged={refreshWallet}
-              />
-            )}
+            <Suspense fallback={<div className="game-loader">Загрузка игры…</div>}>
+              {game === "Апгрейд" && <UpgradeGame starsPerTon={starsPerTon} />}
+              {game === "Крафт" && (
+                <CraftGame
+                  telegramId={getTelegramId()}
+                  starsPerTon={starsPerTon}
+                  onChanged={refreshWallet}
+                />
+              )}
+              {game === "Ракетка" && <RocketGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
+              {game === "Мины" && <MinesGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
+              {game === "Ледяная шахта" && (
+                <SnowfallGame
+                  balance={balance}
+                  starsPerTon={starsPerTon}
+                  onBalance={(stars, ton) => { setBalance(ton); }}
+                  onChanged={refreshWallet}
+                  onDeposit={() => setDepositOpen(true)}
+                />
+              )}
+              {game === "Битва кейсов" && (
+                <CaseBattleGame
+                  telegramId={getTelegramId()}
+                  starsPerTon={starsPerTon}
+                  onDeposit={() => setDepositOpen(true)}
+                  onChanged={refreshWallet}
+                />
+              )}
+            </Suspense>
           </div>
         </div>
       )}

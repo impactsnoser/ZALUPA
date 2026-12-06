@@ -1278,6 +1278,12 @@ audio#secret-track { display: none; }
 .promo-sheet p { max-width: 300px; color: var(--snow-dim); font-size: 14px; line-height: 1.5; }
 .promo-sheet .fine { margin-top: 0; }
 
-
-
-
+.game-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 200px;
+  color: var(--snow-dim);
+  font-size: 14px;
+}
