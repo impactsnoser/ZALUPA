@@ -1,6 +1,6 @@
 interface TelegramWebApp {
   initData: string;
-  initDataUnsafe: { user?: { id: number; username?: string; first_name?: string } };
+  initDataUnsafe: { user?: { id: number; username?: string; first_name?: string; last_name?: string; photo_url?: string } };
   ready(): void;
   expand(): void;
   openInvoice?(url: string, callback?: (status: "paid" | "cancelled" | "failed" | "pending") => void): void;

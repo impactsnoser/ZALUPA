@@ -21,6 +21,11 @@ import BrandIntro from "./ui/BrandIntro";
 
 type Tab = "cases" | "games" | "friends" | "profile";
 
+function initialTab(): Tab {
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return requested === "games" || requested === "friends" || requested === "profile" ? requested : "cases";
+}
+
 const REF_LINK = "https://t.me/nexora?start=8472";
 const TABS: { id: Tab; label: string }[] = [
   { id: "cases", label: "Кейсы" },
@@ -48,8 +53,20 @@ function txDate(raw: string): string {
   });
 }
 
+function TopAvatar({ photoUrl, initial }: { photoUrl: string | null; initial: string }) {
+  const [failed, setFailed] = useState(false);
+  if (photoUrl && !failed) {
+    return (
+      <span className="avatar">
+        <img src={photoUrl} alt="" onError={() => setFailed(true)} />
+      </span>
+    );
+  }
+  return <span className="avatar">{initial}</span>;
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>("cases");
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [depositOpen, setDepositOpen] = useState(false);
   const [caseId, setCaseId] = useState<string | null>(null);
   const [game, setGame] = useState<string | null>(null);
@@ -69,8 +86,8 @@ export default function App() {
   const [globalReturnFactor, setGlobalReturnFactor] = useState(0.8);
 
   const tgUser = tg?.initDataUnsafe?.user;
-  const name = tgUser?.first_name ?? tgUser?.username ?? "Игрок";
-  const handle = tgUser?.username ? `@${tgUser.username}` : "в браузере";
+  const fullName = [tgUser?.first_name, tgUser?.last_name].filter(Boolean).join(" ").trim();
+  const name = fullName || tgUser?.username || "Игрок";
   const initial = name.slice(0, 1).toUpperCase();
   const played = activityCount;
   const level = 1 + Math.floor(played / 5);
@@ -197,7 +214,7 @@ export default function App() {
       <div className="edge-glow" aria-hidden="true" />
       <header className="topbar">
         <button className="who" onClick={() => go("profile")} aria-label="Профиль">
-          <span className="avatar">{initial}</span>
+          <TopAvatar photoUrl={tgUser?.photo_url ?? null} initial={initial} />
           <span className="who-text">
             <b>{name}</b>
             <span className="lvl">
@@ -224,13 +241,14 @@ export default function App() {
         {tab === "profile" && (
           <ProfilePage
             name={name}
-            handle={handle}
             initial={initial}
+            photoUrl={tgUser?.photo_url ?? null}
             balance={balance}
             stars={balanceStars}
             telegramId={getTelegramId()}
             games={played}
             isAdmin={isAdmin}
+            onBack={() => go("cases")}
             onDeposit={() => setDepositOpen(true)}
             onAdmin={() => setAdminOpen(true)}
             onSold={handleSold}

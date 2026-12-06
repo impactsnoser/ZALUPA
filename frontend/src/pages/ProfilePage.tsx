@@ -1,9 +1,67 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
-import Sheet from "../ui/Sheet";
+
+type InventoryFilter = "all" | "nft" | "gift";
+
+function GiftGlyph({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13" />
+      <path d="M12 8S10.5 3.5 8.2 3.5A2.2 2.2 0 0 0 8.2 8H12zM12 8s1.5-4.5 3.8-4.5A2.2 2.2 0 0 1 15.8 8H12z" />
+    </svg>
+  );
+}
+
+function FilterGlyph({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 5h18l-7 8v6l-4 2v-8z" />
+    </svg>
+  );
+}
+
+function BoxGlyph({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2 3 7v10l9 5 9-5V7z" />
+      <path d="M3 7l9 5 9-5M12 12v10" />
+    </svg>
+  );
+}
 
 function InventoryArtwork({ item }: { item: InventoryItem }) {
   const [failed, setFailed] = useState(false);
@@ -15,28 +73,57 @@ function InventoryArtwork({ item }: { item: InventoryItem }) {
   return <img src={item.image_url} alt={item.name} className="inventory-card-img" loading="lazy" onError={() => setFailed(true)} />;
 }
 
+function BadgeArtwork({ item }: { item: InventoryItem | null }) {
+  const [failed, setFailed] = useState(false);
+  if (!item) return <img className="profile-badge-img" src="/prizes/classic-rose.png" alt="" />;
+  if (!item.image_url || failed) {
+    const fallbackImage = giftArtworkPath(item.name);
+    if (fallbackImage) return <img className="profile-badge-img" src={fallbackImage} alt={item.name} />;
+    return <span className="profile-badge-emoji">{item.emoji ?? "🎁"}</span>;
+  }
+  return (
+    <img
+      className="profile-badge-img"
+      src={item.image_url}
+      alt={item.name}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function ProfileAvatar({ photoUrl, initial, name }: { photoUrl: string | null; initial: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (photoUrl && !failed) {
+    return <img src={photoUrl} alt={name} onError={() => setFailed(true)} />;
+  }
+  return <span>{initial}</span>;
+}
+
 export default function ProfilePage({
   name,
-  handle,
   initial,
+  photoUrl,
   balance,
   stars,
   telegramId,
   games,
   isAdmin,
+  onBack,
   onDeposit,
   onAdmin,
   onSold,
   onMenu,
 }: {
   name: string;
-  handle: string;
   initial: string;
+  photoUrl: string | null;
   balance: number;
   stars: number;
   telegramId: number;
   games: number;
   isAdmin: boolean;
+  onBack: () => void;
   onDeposit: () => void;
   onAdmin: () => void;
   onSold: (result: SellResult) => void;
@@ -49,6 +136,9 @@ export default function ProfilePage({
   const [withdrawBusy, setWithdrawBusy] = useState<Set<number>>(new Set());
   const [withdrawals, setWithdrawals] = useState<Record<number, WithdrawalInfo>>({});
   const [bankReady, setBankReady] = useState<boolean | null>(null);
+  const [inventoryOpen, setInventoryOpen] = useState(true);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState<InventoryFilter>("all");
 
   const loadInventory = useCallback(async () => {
     try {
@@ -93,6 +183,17 @@ export default function ProfilePage({
     const timer = window.setInterval(() => void loadWithdrawals(), 5000);
     return () => window.clearInterval(timer);
   }, [pendingCount, loadWithdrawals]);
+
+  const bestItem = useMemo(() => {
+    if (inventory.length === 0) return null;
+    return inventory.reduce((best, item) => (item.price_stars > best.price_stars ? item : best), inventory[0]);
+  }, [inventory]);
+
+  const visibleInventory = useMemo(() => {
+    if (filter === "nft") return inventory.filter((item) => item.is_nft);
+    if (filter === "gift") return inventory.filter((item) => !item.is_nft);
+    return inventory;
+  }, [filter, inventory]);
 
   const handleSell = async (item: InventoryItem) => {
     setSellBusy((cur) => new Set([...cur, item.inventory_id]));
@@ -170,13 +271,36 @@ export default function ProfilePage({
 
   if (loading) {
     return (
-      <section className="page">
-        <div className="profile-head">
-          <span className="avatar big">{initial}</span>
-          <div>
-            <h1 className="page-title tight">{name}</h1>
-            <small className="muted">{handle}</small>
+      <section className="page profile-page">
+        <div className="profile-topline">
+          <button className="profile-back" onClick={onBack} aria-label="Назад">
+            <Glyph name="back" size={17} />
+          </button>
+          <h2>Мой профиль</h2>
+          <span />
+        </div>
+        <div className="profile-hero">
+          <div className="profile-hero-grid">
+            <div className="profile-badge">
+              <span className="profile-badge-label">Лучший дроп</span>
+              <span className="profile-badge-art">
+                <BadgeArtwork item={null} />
+              </span>
+              <b>—</b>
+            </div>
+            <div className="profile-avatar">
+              <ProfileAvatar photoUrl={photoUrl} initial={initial} name={name} />
+            </div>
+            <div className="profile-badge">
+              <span className="profile-badge-label">Активность</span>
+              <span className="profile-badge-art">
+                <img className="profile-badge-img" src="/prizes/classic-gift.png" alt="" />
+              </span>
+              <b>{games}</b>
+            </div>
           </div>
+          <h1 className="profile-name">{name}</h1>
+          <small className="profile-id">User ID: {telegramId}</small>
         </div>
         <p className="empty">Загружаем инвентарь…</p>
       </section>
@@ -184,107 +308,201 @@ export default function ProfilePage({
   }
 
   return (
-    <section className="page">
-      <div className="profile-head">
-        <span className="avatar big">{initial}</span>
-        <div>
-          <h1 className="page-title tight">{name}</h1>
-          <small className="muted">{handle}</small>
-        </div>
+    <section className="page profile-page">
+      <div className="profile-topline">
+        <button className="profile-back" onClick={onBack} aria-label="Назад">
+          <Glyph name="back" size={17} />
+        </button>
+        <h2>Мой профиль</h2>
+        <span />
       </div>
-      <div className="balance-card">
-        <small>Баланс</small>
-        <b>
-          <Ton size={26} />
-          {fmt(balance)}
-        </b>
-        <small className="balance-sub">
-          {stars} ⭐ — общий баланс Stars и TON
-        </small>
-        <button className="btn primary" onClick={onDeposit}>
+
+      <div className="profile-hero">
+        {photoUrl && (
+          <div
+            className="profile-hero-cover"
+            style={{ backgroundImage: `url(${photoUrl})` }}
+            aria-hidden="true"
+          />
+        )}
+        <div className="profile-hero-grid">
+          <div className="profile-badge">
+            <span className="profile-badge-label">Лучший дроп</span>
+            <span className="profile-badge-art">
+              <BadgeArtwork item={bestItem} />
+            </span>
+            <b>
+              {bestItem ? (
+                <>
+                  {bestItem.price_stars} ⭐
+                </>
+              ) : (
+                "—"
+              )}
+            </b>
+          </div>
+
+          <div className="profile-avatar">
+            <ProfileAvatar photoUrl={photoUrl} initial={initial} name={name} />
+          </div>
+
+          <div className="profile-badge">
+            <span className="profile-badge-label">Активность</span>
+            <span className="profile-badge-art">
+              <img className="profile-badge-img" src="/prizes/classic-gift.png" alt="" />
+            </span>
+            <b>{games}</b>
+          </div>
+        </div>
+
+        <h1 className="profile-name">{name}</h1>
+        <small className="profile-id">User ID: {telegramId}</small>
+        <button className="profile-promo" onClick={() => onMenu("Промокод")}>
+          <GiftGlyph size={19} />
+          Промокод
+        </button>
+      </div>
+
+      <div className="profile-wallet">
+        <div>
+          <small>Баланс</small>
+          <b>
+            <Ton size={18} />
+            {fmt(balance)}
+          </b>
+        </div>
+        <div>
+          <small>Stars</small>
+          <b>{stars} ⭐</b>
+        </div>
+        <button className="profile-deposit" onClick={onDeposit}>
           Пополнить
         </button>
       </div>
-      <div className="stats two">
-        <div>
-          <small>Открыто кейсов и игр</small>
-          <b>{games}</b>
+
+      <div className="profile-inventory">
+        <div className="inventory-toolbar">
+          <button
+            className={`inventory-switch${inventoryOpen ? " open" : ""}`}
+            onClick={() => setInventoryOpen((v) => !v)}
+            aria-expanded={inventoryOpen}
+          >
+            <span className="inventory-switch-icon">
+              <BoxGlyph size={18} />
+            </span>
+            <span className="inventory-switch-label">Инвентарь</span>
+            <span className="inventory-switch-count">{inventory.length}</span>
+            <Glyph name="chevron" size={16} />
+          </button>
+          <button
+            className={`inventory-filter${filterOpen || filter !== "all" ? " active" : ""}`}
+            onClick={() => setFilterOpen((v) => !v)}
+            aria-label="Фильтр инвентаря"
+            aria-pressed={filterOpen}
+          >
+            <FilterGlyph size={19} />
+          </button>
         </div>
-        <div>
-          <small>Подарков в инвентаре</small>
-          <b>{inventory.length}</b>
-        </div>
-      </div>
-      <div className="inventory-section">
-        {bankReady === false && (
-          <p className="notice">
-            Банк подарков не подключён — вывод недоступен. Подключите аккаунт-банк в
-            админ-панели.
-          </p>
-        )}
-        {bankReady === true && pendingCount > 0 && (
-          <p className="notice good">
-            В очереди на вывод: {pendingCount} — подарки уходят автоматически.
-          </p>
-        )}
-        <div className="inventory-section-head">
-          <h3 className="menu-section-title">Инвентарь</h3>
-          {inventory.length > 0 && (
-            <button className="inventory-sell-all" onClick={handleSellAll} disabled={sellAllBusy || sellBusy.size > 0 || withdrawBusy.size > 0}>
-              {sellAllBusy ? "Продаём…" : "Продать всё"}
+
+        {filterOpen && (
+          <div className="inventory-filters">
+            <button className={`chip${filter === "all" ? " on" : ""}`} onClick={() => setFilter("all")}>
+              Все
             </button>
-          )}
-        </div>
-        {inventory.length === 0 ? (
-          <p className="empty">Инвентарь пуст. Открой кейсы, чтобы получить предметы.</p>
-        ) : (
-          <div className="inventory-grid">
-            {inventory.map((item) => {
-              const withdrawal = withdrawals[item.inventory_id];
-              const queued =
-                withdrawal?.status === "queued" || withdrawal?.status === "processing";
-              return (
-              <article key={item.inventory_id} className={`inventory-card ${item.kind === "prize" ? "case-prize" : "catalog-gift"}`}>
-                <div className="inventory-card-art">
-                  <InventoryArtwork item={item} />
-                  {item.is_nft && <span className="inventory-nft">NFT</span>}
-                </div>
-                <div className="inventory-card-info">
-                  <div className="inventory-name" title={item.name}>{item.name}</div>
-                  <div className="inventory-value">{item.price_stars} ⭐</div>
-                  {queued && <span className="inventory-queue">В очереди на вывод</span>}
-                  {withdrawal?.status === "failed" && (
-                    <span className="inventory-queue bad">Ошибка вывода: {withdrawal.detail ?? "попробуйте снова"}</span>
-                  )}
-                </div>
-                <div className="inventory-card-actions">
-                  <button
-                    className="inventory-action sell"
-                    onClick={() => handleSell(item)}
-                    disabled={sellBusy.has(item.inventory_id) || queued}
-                  >
-                    {sellBusy.has(item.inventory_id) ? "…" : "Продать"}
-                  </button>
-                  {item.is_nft && (
-                    <button
-                      className="inventory-action withdraw"
-                      onClick={() => handleWithdraw(item)}
-                      disabled={withdrawBusy.has(item.inventory_id)}
-                    >
-                      {withdrawBusy.has(item.inventory_id)
-                        ? "…"
-                        : queued
-                          ? "В очереди…"
-                          : "Получить"}
-                    </button>
-                  )}
-                </div>
-              </article>
-              );
-            })}
+            <button className={`chip${filter === "nft" ? " on" : ""}`} onClick={() => setFilter("nft")}>
+              NFT
+            </button>
+            <button className={`chip${filter === "gift" ? " on" : ""}`} onClick={() => setFilter("gift")}>
+              Обычные
+            </button>
           </div>
         )}
+
+        <button
+          className="inventory-sell-all"
+          onClick={handleSellAll}
+          disabled={inventory.length === 0 || sellAllBusy || sellBusy.size > 0 || withdrawBusy.size > 0}
+        >
+          {sellAllBusy ? "Продаём…" : "Продать все"}
+        </button>
+
+        {inventoryOpen && (
+          <>
+            {bankReady === false && (
+              <p className="notice">
+                Банк подарков не подключён — вывод недоступен. Подключите аккаунт-банк в
+                админ-панели.
+              </p>
+            )}
+            {bankReady === true && pendingCount > 0 && (
+              <p className="notice good">
+                В очереди на вывод: {pendingCount} — подарки уходят автоматически.
+              </p>
+            )}
+
+            {visibleInventory.length === 0 ? (
+              <p className="empty">
+                {inventory.length === 0
+                  ? "Инвентарь пуст. Открой кейсы, чтобы получить предметы."
+                  : "В этой категории пока ничего нет."}
+              </p>
+            ) : (
+              <div className="inventory-grid">
+                {visibleInventory.map((item) => {
+                  const withdrawal = withdrawals[item.inventory_id];
+                  const queued =
+                    withdrawal?.status === "queued" || withdrawal?.status === "processing";
+                  return (
+                    <article
+                      key={item.inventory_id}
+                      className={`inventory-card ${item.kind === "prize" ? "case-prize" : "catalog-gift"}`}
+                    >
+                      <div className="inventory-card-art">
+                        <InventoryArtwork item={item} />
+                        {item.is_nft && <span className="inventory-nft">NFT</span>}
+                      </div>
+                      <div className="inventory-card-info">
+                        <div className="inventory-name" title={item.name}>{item.name}</div>
+                        <div className="inventory-value">{item.price_stars} ⭐</div>
+                        {queued && <span className="inventory-queue">В очереди на вывод</span>}
+                        {withdrawal?.status === "failed" && (
+                          <span className="inventory-queue bad">Ошибка вывода: {withdrawal.detail ?? "попробуйте снова"}</span>
+                        )}
+                        {withdrawal?.status === "uncertain" && (
+                          <span className="inventory-queue bad">Результат передачи неизвестен — сверяем с банком</span>
+                        )}
+                      </div>
+                      <div className="inventory-card-actions">
+                        <button
+                          className="inventory-action sell"
+                          onClick={() => handleSell(item)}
+                          disabled={sellBusy.has(item.inventory_id) || queued}
+                        >
+                          {sellBusy.has(item.inventory_id) ? "…" : "Продать"}
+                        </button>
+                        {item.is_nft && (
+                          <button
+                            className="inventory-action withdraw"
+                            onClick={() => handleWithdraw(item)}
+                            disabled={withdrawBusy.has(item.inventory_id)}
+                          >
+                            {withdrawBusy.has(item.inventory_id)
+                              ? "…"
+                              : queued
+                                ? "В очереди…"
+                                : "Получить"}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
       </div>
+
       <div className="menu">
         <h3 className="menu-section-title">Разделы</h3>
         {["История операций", "Друзья", "Настройки", isAdmin ? "Админ-панель" : ""].filter((label) => label).map((label) => {
@@ -294,7 +512,6 @@ export default function ProfilePage({
               key={label}
               className="menu-row"
               onClick={() => isAdminPanel ? void onAdmin() : onMenu(label)}
-              disabled={isAdmin && !isAdmin}
             >
               <span className="menu-text">
                 <b>{label}</b>

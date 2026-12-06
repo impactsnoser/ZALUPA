@@ -35,6 +35,17 @@ export default function InfoModal({
           </ul>
         ))}
       {title === "Мои подарки" && <p className="empty">Здесь появятся выигранные подарки. Сейчас призы из кейсов зачисляются на баланс.</p>}
+      {title === "Промокод" && (
+        <div className="promo-sheet">
+          <div className="promo-sheet-art" aria-hidden="true">🎁</div>
+          <b>Промокоды NEXORA</b>
+          <p>
+            Коды выдаются в Telegram-канале проекта и в розыгрышах. Активация
+            промокодов появится в профиле в ближайшем обновлении.
+          </p>
+          <p className="fine">Пока можно получить бонус за приглашённых друзей — раздел «Друзья».</p>
+        </div>
+      )}
       {title === "Настройки" && (
         <div className="menu">
           <button className="menu-row" onClick={() => window.location.reload()}>
