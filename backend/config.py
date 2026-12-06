@@ -28,8 +28,8 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 # TON показывается как пересчёт. Меняется без правок кода.
 STARS_PER_TON = max(1, _env_int("STARS_PER_TON", 100))
 
-# Приветственный баланс новому игроку.
-WELCOME_STARS = max(0, _env_int("WELCOME_STARS", 1000))
+# Приветственный баланс новому игроку (0 = отключено).
+WELCOME_STARS = max(0, _env_int("WELCOME_STARS", 0))
 
 # Пополнение TON: адрес кошелька проекта и API для проверки переводов.
 # Адрес публичный (не секрет), поэтому оставлен значением по умолчанию.

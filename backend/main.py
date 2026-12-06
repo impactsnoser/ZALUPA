@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from urllib.parse import parse_qs
 
 from config import (
-    SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID, WELCOME_STARS,
+    SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID,
     VAULT_RESERVE_REQUIRED, VAULT_TRANSFER_STAR_LIMIT,
 )
 from craft_data import (
@@ -320,22 +320,11 @@ async def register(
             user = User(
                 telegram_id=req.telegram_id,
                 username=clean_username,
-                balance_stars=WELCOME_STARS,
                 ref_code=ref_code,
                 referred_by=referrer_id,
             )
             session.add(user)
             await session.flush()
-            if WELCOME_STARS:
-                session.add(
-                    WalletTransaction(
-                        user_id=user.id,
-                        amount=WELCOME_STARS,
-                        kind="welcome",
-                        label="Приветственный баланс",
-                        balance_after=WELCOME_STARS,
-                    )
-                )
             await _grant_starter(session, user.id)
     except IntegrityError:
         # параллельный запрос уже создал этого пользователя
