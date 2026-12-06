@@ -462,35 +462,6 @@ class RocketBet(Base):
     )
 
 
-class SnowfallSession(Base):
-    """Серверный раунд зимней игры с сохранёнными блоками и сундуком."""
-
-    __tablename__ = "snowfall_sessions"
-    __table_args__ = (UniqueConstraint("user_id", "round_key", name="uq_snowfall_user_round"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
-    round_key: Mapped[str] = mapped_column(String, nullable=False)
-    bet_stars: Mapped[int] = mapped_column(Integer, nullable=False)
-    return_factor: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
-    tool_name: Mapped[str] = mapped_column(String, nullable=False)
-    tool_emoji: Mapped[str] = mapped_column(String, nullable=False)
-    tool_rarity: Mapped[str] = mapped_column(String, nullable=False)
-    durability: Mapped[int] = mapped_column(Integer, nullable=False)
-    max_durability: Mapped[int] = mapped_column(Integer, nullable=False)
-    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    target: Mapped[int] = mapped_column(Integer, nullable=False)
-    block_data: Mapped[str] = mapped_column(String, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False, default="active")
-    reward_kind: Mapped[str | None] = mapped_column(String, nullable=True)
-    reward_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    reward_emoji: Mapped[str | None] = mapped_column(String, nullable=True)
-    reward_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    inventory_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
 class CaseBattle(Base):
     """1v1 case battle. Both drops and winner are resolved atomically on server."""
 
@@ -622,7 +593,7 @@ async def _migrate_users(connection) -> None:
 
 async def _migrate_game_return_factor(connection) -> None:
     """Snapshot the global payout factor when a server-side round starts."""
-    tables = ("mines_sessions", "rocket_sessions", "snowfall_sessions")
+    tables = ("mines_sessions", "rocket_sessions")
     if connection.dialect.name == "postgresql":
         for table in tables:
             await connection.execute(text(

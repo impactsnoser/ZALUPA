@@ -16,7 +16,7 @@ from sqlalchemy import delete, text
 from database import (
     get_engine, User, Gift, VaultGift, LiveWin, Upgrade, WalletTransaction,
     AppSetting, Payment, MinesSession, RocketSession, RocketRound,
-    RocketBet, SnowfallSession, CaseBattle, InventoryItem,
+    RocketBet, CaseBattle, InventoryItem,
     TelegramBusinessConnection, GiftWithdrawal
 )
 
@@ -40,7 +40,7 @@ async def reset_users():
             RocketRound,
             RocketBet,
             RocketSession,
-            SnowfallSession,
+            
             CaseBattle,
             GiftWithdrawal,
             TelegramBusinessConnection,

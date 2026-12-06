@@ -18,7 +18,6 @@ const UpgradeGame = lazy(() => import("./games/UpgradeGame"));
 const CraftGame = lazy(() => import("./games/CraftGame"));
 const RocketGame = lazy(() => import("./games/RocketGame"));
 const MinesGame = lazy(() => import("./games/MinesGame"));
-const SnowfallGame = lazy(() => import("./games/SnowfallGame"));
 const CaseBattleGame = lazy(() => import("./games/CaseBattleGame"));
 
 type Tab = "cases" | "games" | "friends" | "profile";
@@ -312,15 +311,6 @@ export default function App() {
               )}
               {game === "Ракетка" && <RocketGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
               {game === "Мины" && <MinesGame balance={balance} starsPerTon={starsPerTon} telegramId={getTelegramId()} onDeposit={() => setDepositOpen(true)} onBalance={applyGameBalance} onChanged={refreshWallet} />}
-              {game === "Ледяная шахта" && (
-                <SnowfallGame
-                  balance={balance}
-                  starsPerTon={starsPerTon}
-                  onBalance={(stars, ton) => { setBalance(ton); }}
-                  onChanged={refreshWallet}
-                  onDeposit={() => setDepositOpen(true)}
-                />
-              )}
               {game === "Битва кейсов" && (
                 <CaseBattleGame
                   telegramId={getTelegramId()}
