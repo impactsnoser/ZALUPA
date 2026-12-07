@@ -130,21 +130,38 @@ def _draw_prize(case: dict, luck: float = 1.0, return_factor: float = 1.0) -> di
     elif luck <= 1.0:
         roll = secrets.randbelow(TOTAL_WEIGHT)
         for prize in prizes:
+            # Призы с весом 0 участвуют только в превью — никогда не выпадают.
+            if prize["weight"] <= 0:
+                continue
             if roll < prize["weight"]:
                 return prize
             roll -= prize["weight"]
-        return prizes[-1]
+        # Fallback: никогда не возвращаем нулевой вес (иначе «невыпадающий» приз выпадет).
+        for prize in reversed(prizes):
+            if prize["weight"] > 0:
+                return prize
+        return prizes[0]
     else:
         weights = [
             prize["weight"] * (1.0 + (luck - 1.0) * (prize["value"] / max_value))
             for prize in prizes
         ]
-    roll = secrets.randbelow(1_000_000) / 1_000_000 * sum(weights)
+    total = sum(weights)
+    # Защита от деления на ноль: если все веса нулевые, берём первый приз.
+    if total <= 0:
+        return prizes[0]
+    roll = secrets.randbelow(1_000_000) / 1_000_000 * total
     for prize, weight in zip(prizes, weights):
+        if weight <= 0:
+            continue
         if roll < weight:
             return prize
         roll -= weight
-    return prizes[-1]
+    # Fallback — только приз с ненулевым весом.
+    for prize, weight in zip(reversed(prizes), reversed(weights)):
+        if weight > 0:
+            return prize
+    return prizes[0]
 
 
 @router.get("/cases")

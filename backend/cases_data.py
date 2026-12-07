@@ -262,4 +262,20 @@ CASES: list[dict] = [
             {"id": "plushpepe", "name": "Plush Pepe", "value": 6999.0, "image": "plushpepe.png", "weight": 1375, "rarity": 4},
         ],
     },
+    {
+        "id": "daily",
+        "title": "Ежедневный",
+        "price": 0.1,
+        "box": "ice",
+        # веса ненулевых призов в сумме = 10 000; NFT с весом 0 только в превью
+        "prizes": [
+            {"id": "daily-ton-001", "name": "0.01 TON", "value": 0.01, "image": "ton.png", "weight": 4000, "rarity": 1},
+            {"id": "daily-ton-003", "name": "0.03 TON", "value": 0.03, "image": "ton.png", "weight": 3000, "rarity": 2},
+            {"id": "daily-bear", "name": "Мишка", "value": 0.15, "image": "classic-bear.png", "weight": 2000, "rarity": 3},
+            {"id": "daily-rose", "name": "Роза", "value": 0.25, "image": "classic-rose.png", "weight": 900, "rarity": 4},
+            {"id": "daily-diamond", "name": "Алмаз", "value": 1.00, "image": "classic-diamond.png", "weight": 100, "rarity": 5},
+            {"id": "vicecream", "name": "Vice Cream", "value": 4.69, "image": "vicecream.png", "weight": 0, "rarity": 6},
+            {"id": "poolfloat", "name": "Pool Float", "value": 4.73, "image": "poolfloat.png", "weight": 0, "rarity": 7},
+        ],
+    },
 ]

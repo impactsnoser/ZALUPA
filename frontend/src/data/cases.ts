@@ -48,10 +48,14 @@ function randomInt(max: number): number {
 export function drawPrize(c: CaseDef): CasePrize {
   let roll = randomInt(TOTAL_WEIGHT);
   for (const p of c.prizes) {
+    // Призы с весом 0 только в превью — в розыгрыше не участвуют.
+    if (p.weight <= 0) continue;
     if (roll < p.weight) return p;
     roll -= p.weight;
   }
-  return c.prizes[c.prizes.length - 1];
+  // Fallback — никогда не возвращаем нулевой вес.
+  const nonzero = [...c.prizes].reverse().find((p) => p.weight > 0);
+  return nonzero ?? c.prizes[0];
 }
 
 /** Для консоли: проверка, что сумма весов = 10 000 */

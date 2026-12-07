@@ -260,6 +260,18 @@ const RAW: { id: string; title: string; price: number; box: string;
       ["plushpepe", "Plush Pepe", 6999.0, "plushpepe.png", 1375, 4],
     ],
   },
+  {
+    id: "daily", title: "Ежедневный", price: 0.1, box: "ice",
+    prizes: [
+      ["daily-ton-001", "0.01 TON", 0.01, "ton.png", 4000, 1],
+      ["daily-ton-003", "0.03 TON", 0.03, "ton.png", 3000, 2],
+      ["daily-bear", "Мишка", 0.15, "classic-bear.png", 2000, 3],
+      ["daily-rose", "Роза", 0.25, "classic-rose.png", 900, 4],
+      ["daily-diamond", "Алмаз", 1.00, "classic-diamond.png", 100, 5],
+      ["vicecream", "Vice Cream", 4.69, "vicecream.png", 0, 6],
+      ["poolfloat", "Pool Float", 4.73, "poolfloat.png", 0, 7],
+    ],
+  },
 ];
 
 export const CASES: CaseDef[] = RAW.map((raw) => ({
