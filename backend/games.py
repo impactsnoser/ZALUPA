@@ -190,45 +190,50 @@ async def open_case(
         )
 
         prize = _draw_prize(case, luck, return_factor)
-        prize_stars = _ton_to_stars(prize["value"])
-        # Приз именуем как в каталоге: запасной emoji не нужен, есть картинка.
-        inventory_item = InventoryItem(
-                user_id=user.id,
-                prize_name=prize["name"],
-                prize_value_stars=prize_stars,
-                prize_image_url=f"/prizes/{prize['image']}",
-                prize_emoji=None,
-            )
-        session.add(inventory_item)
-        await session.flush()
+        # «Ничего» — проигрышный исход: ставка уже списана, больше ничего не начисляем.
+        is_nothing = prize.get("kind") == "nothing"
+        prize_stars = 0 if is_nothing else _ton_to_stars(prize["value"])
 
-        # Резервируем NFT-подарок в банке при выигрыше (если требуется).
-        # Подарок всё равно остаётся в инвентаре: если его сейчас нет в банке,
-        # игрок сможет продать его или дождаться пополнения стока.
-        if VAULT_RESERVE_REQUIRED:
-            catalog_gift = await session.scalar(
-                select(Gift).where(
-                    func.lower(Gift.name) == prize["name"].strip().lower()
+        inventory_item = None
+        if not is_nothing:
+            # Приз именуем как в каталоге: запасной emoji не нужен, есть картинка.
+            inventory_item = InventoryItem(
+                    user_id=user.id,
+                    prize_name=prize["name"],
+                    prize_value_stars=prize_stars,
+                    prize_image_url=f"/prizes/{prize['image']}",
+                    prize_emoji=None,
                 )
-            )
-            if catalog_gift and catalog_gift.is_nft:
-                vault_gift = await gift_vault.reserve_gift(
-                    session, user.id, prize["name"]
-                )
-                if vault_gift is not None:
-                    await gift_vault.bind_gift_to_inventory(
-                        session, vault_gift, inventory_item.id
+            session.add(inventory_item)
+            await session.flush()
+
+            # Резервируем NFT-подарок в банке при выигрыше (если требуется).
+            # Подарок всё равно остаётся в инвентаре: если его сейчас нет в банке,
+            # игрок сможет продать его или дождаться пополнения стока.
+            if VAULT_RESERVE_REQUIRED:
+                catalog_gift = await session.scalar(
+                    select(Gift).where(
+                        func.lower(Gift.name) == prize["name"].strip().lower()
                     )
+                )
+                if catalog_gift and catalog_gift.is_nft:
+                    vault_gift = await gift_vault.reserve_gift(
+                        session, user.id, prize["name"]
+                    )
+                    if vault_gift is not None:
+                        await gift_vault.bind_gift_to_inventory(
+                            session, vault_gift, inventory_item.id
+                        )
 
-        live_feed.record_win(
-            session,
-            user_id=user.id,
-            username=user.username,
-            kind="case",
-            item_name=prize["name"],
-            value_stars=prize_stars,
-            image_url=f"/prizes/{prize['image']}",
-        )
+            live_feed.record_win(
+                session,
+                user_id=user.id,
+                username=user.username,
+                kind="case",
+                item_name=prize["name"],
+                value_stars=prize_stars,
+                image_url=f"/prizes/{prize['image']}",
+            )
 
     return {
         "case_id": case["id"],
@@ -237,12 +242,12 @@ async def open_case(
         "bet_stars": bet_stars,
         "bet_ton": stars_to_ton(bet_stars),
         "prize_stars": prize_stars,
-        "sell_value_stars": max(1, int(round(prize_stars * SELL_COEF))),
+        "sell_value_stars": 0 if is_nothing else max(1, int(round(prize_stars * SELL_COEF))),
         "prize_ton": stars_to_ton(prize_stars),
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
-        "inventory_added": True,
-        "inventory_id": inventory_item.id,
+        "inventory_added": not is_nothing,
+        "inventory_id": inventory_item.id if inventory_item else None,
     }
 
 
@@ -457,24 +462,29 @@ async def join_battle(
             return_factor = await get_global_return_factor(session)
             creator_prize = _draw_prize(case, creator_luck, return_factor)
             opponent_prize = _draw_prize(case, opponent_luck, return_factor)
-            creator_item = _battle_prize_item(owner.id, creator_prize)
-            opponent_item = _battle_prize_item(user.id, opponent_prize)
-            session.add_all([creator_item, opponent_item])
-            await session.flush()
-            creator_value = float(creator_prize["value"])
-            opponent_value = float(opponent_prize["value"])
+            # «Ничего» не создаёт предмет в инвентаре (стоимость 0).
+            creator_item = None if creator_prize.get("kind") == "nothing" else _battle_prize_item(owner.id, creator_prize)
+            opponent_item = None if opponent_prize.get("kind") == "nothing" else _battle_prize_item(user.id, opponent_prize)
+            items = [item for item in (creator_item, opponent_item) if item is not None]
+            if items:
+                session.add_all(items)
+                await session.flush()
+            creator_value = 0.0 if creator_item is None else float(creator_prize["value"])
+            opponent_value = 0.0 if opponent_item is None else float(opponent_prize["value"])
             if creator_value == opponent_value:
                 winner_id = None
             elif creator_value > opponent_value:
                 winner_id = owner.id
-                opponent_item.user_id = owner.id
+                if opponent_item is not None:
+                    opponent_item.user_id = owner.id
             else:
                 winner_id = user.id
-                creator_item.user_id = user.id
+                if creator_item is not None:
+                    creator_item.user_id = user.id
             battle.opponent_id = user.id
             battle.winner_id = winner_id
-            battle.creator_inventory_id = creator_item.id
-            battle.opponent_inventory_id = opponent_item.id
+            battle.creator_inventory_id = creator_item.id if creator_item is not None else None
+            battle.opponent_inventory_id = opponent_item.id if opponent_item is not None else None
             battle.status = "completed"
             battle.finished_at = datetime.now(timezone.utc)
             _add_transaction(session, owner, amount=0, kind="case_battle_result", label="Битва кейсов: победа" if winner_id == owner.id else ("Битва кейсов: ничья" if winner_id is None else "Битва кейсов"), reference=f"battle:{battle.id}")

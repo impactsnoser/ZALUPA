@@ -241,6 +241,16 @@ CASES: list[dict] = [
         ],
     },
     {
+        "id": "farm",
+        "title": "ФАРМ",
+        "price": 0.1,
+        "box": "ice",
+        "prizes": [
+            {"id": "farm-nothing", "name": "Ничего", "value": 0, "image": "cross.svg", "weight": 9860, "rarity": 1, "kind": "nothing"},
+            {"id": "farm-vicecream", "name": "Vice Cream", "value": 4.69, "image": "vicecream.png", "weight": 140, "rarity": 2},
+        ],
+    },
+    {
         "id": "legend",
         "title": "Легендарный",
         "price": 2300,

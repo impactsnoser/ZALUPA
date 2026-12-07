@@ -10,6 +10,14 @@ import QuickScroll from "../ui/QuickScroll";
 export function PrizeArt({ prize, size = 64 }: { prize: Prize; size?: number }) {
   const [failed, setFailed] = useState(false);
   const r = rarityOf(prize.value);
+  // Проигрышный исход «Ничего» — красный крест, не подарок.
+  if (prize.kind === "nothing") {
+    return (
+      <span className="prize-art prize-art-nothing" data-r="common" style={{ width: size, height: size }} aria-label="Ничего">
+        <span className="prize-cross" style={{ fontSize: size * 0.7 }}>✕</span>
+      </span>
+    );
+  }
   return (
     <span className="prize-art" data-r={r} style={{ width: size, height: size }}>
       {failed ? (
@@ -45,7 +53,8 @@ type OpenCaseResponse = {
   bet_stars: number;
   prize_stars: number;
   sell_value_stars: number;
-  inventory_id: number;
+  inventory_added?: boolean;
+  inventory_id: number | null;
   balance_stars: number;
   balance_ton: number;
 };
@@ -62,7 +71,7 @@ function BulkReel({ prize, sorted, reelIndex }: { prize: Prize; sorted: Prize[];
             <div className="bulk-reel-item" key={`${item.id}-${index}`} style={{ height: BULK_ITEM_H, marginBottom: BULK_GAP }}>
               <PrizeArt prize={item} size={42} />
               <b>{item.name}</b>
-              <small>{fmt(item.value)} TON</small>
+              <small>{item.kind === "nothing" ? "—" : `${fmt(item.value)} TON`}</small>
             </div>
           ))}
         </div>
@@ -232,7 +241,9 @@ export default function CaseModal({
         setX(centerOffset(ACTIVE_AT));
       // Обновляем баланс и историю в родителе.
       void onCredited();
-      tg?.HapticFeedback?.notificationOccurred(won.value >= def.price ? "success" : "warning");
+      tg?.HapticFeedback?.notificationOccurred(
+        won.kind === "nothing" ? "error" : won.value >= def.price ? "success" : "warning",
+      );
     }, SPIN_MS + 150);
   }
 
@@ -341,15 +352,15 @@ export default function CaseModal({
               style={{ width: ITEM_W, height: ITEM_H, marginBottom: GAP }}
             >
               <PrizeArt prize={p} size={60} />
-              <b>{p.name}</b><small>{fmt(p.value)} TON</small>
+              <b>{p.name}</b><small>{p.kind === "nothing" ? "—" : `${fmt(p.value)} TON`}</small>
             </div>
           ))}
         </div>
         {phase === "done" && prize && (
-          <div className="showcase-result-item" aria-label={`Выпал предмет: ${prize.name}`}>
+          <div className="showcase-result-item" aria-label={`Результат: ${prize.name}`}>
             <PrizeArt prize={prize} size={64} />
             <b>{prize.name}</b>
-            <small>{fmt(prize.value)} TON</small>
+            <small>{prize.kind === "nothing" ? "—" : `${fmt(prize.value)} TON`}</small>
           </div>
         )}
         <button
@@ -388,7 +399,7 @@ export default function CaseModal({
             <div key={`${p.id}-${i}`} className="bulk-item" data-r={rarityOf(p.value)}>
               <PrizeArt prize={p} size={56} />
               <b>{p.name}</b>
-              <small>{fmt(p.value)} TON</small>
+              <small>{p.kind === "nothing" ? "—" : `${fmt(p.value)} TON`}</small>
             </div>
           ))}
         </div>
@@ -402,26 +413,40 @@ export default function CaseModal({
         ) : bulk.length > 0 ? (
           <>
             <strong>Выпало {bulk.length} {bulkWord}</strong>
-            <small>Все предметы добавлены в инвентарь — продать или вывести их можно в профиле.</small>
-          </>
-        ) : prize ? (
-          <>
-            <strong>{prize.name}</strong>
-            <span className={diff >= 0 ? "plus" : "minus"}>
-              {diff >= 0 ? "В плюсе на " : "В минусе на "}
-              {fmt(Math.abs(diff))}
-            </span>
             <small>
-              {prizeAction === "sold"
-                ? `Продано за ${fmt(soldTon ?? sellValueStars / tonRate)} TON. Баланс обновлён.`
-                : prizeAction === "kept"
-                  ? `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Подарок оставлен в инвентаре.`
-                  : `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Выбери: оставить подарок или продать сразу.`}
+              {bulk.every((p) => p.kind === "nothing")
+                ? "На этот раз ничего не выпало — попробуй ещё раз."
+                : "Выпавшие предметы добавлены в инвентарь — продать или вывести их можно в профиле."}
             </small>
           </>
+        ) : prize ? (
+          prize.kind === "nothing" ? (
+            <>
+              <strong className="drop-nothing">Ничего не выпало</strong>
+              <span className="minus">Ставка не возвращается</span>
+              <small>Попробуй открыть кейс ещё раз — удача обязательно придет.</small>
+            </>
+          ) : (
+            <>
+              <strong>{prize.name}</strong>
+              <span className={diff >= 0 ? "plus" : "minus"}>
+                {diff >= 0 ? "В плюсе на " : "В минусе на "}
+                {fmt(Math.abs(diff))}
+              </span>
+              <small>
+                {prizeAction === "sold"
+                  ? `Продано за ${fmt(soldTon ?? sellValueStars / tonRate)} TON. Баланс обновлён.`
+                  : prizeAction === "kept"
+                    ? `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Подарок оставлен в инвентаре.`
+                    : `≈ ${fmt(Math.round(prizeStars / tonRate))} TON. Выбери: оставить подарок или продать сразу.`}
+              </small>
+            </>
+          )
         ) : (
           <span className="muted">
-            {spinning ? "Открываем кейс…" : "Один кейс. Один новый предмет."}
+            {spinning ? "Открываем кейс…" : def.prizes.some((p) => p.kind === "nothing")
+              ? "Один кейс — либо подарок, либо ничего."
+              : "Один кейс. Один новый предмет."}
           </span>
         )}
       </div>
@@ -476,7 +501,11 @@ export default function CaseModal({
         </button>
       )}
 
-      <p className="case-inventory-note">ⓘ Предмет появится в инвентаре</p>
+      <p className="case-inventory-note">
+        {def.prizes.some((p) => p.kind === "nothing")
+          ? "ⓘ Если выпадет «Ничего» — приз не начисляется"
+          : "ⓘ Предмет появится в инвентаре"}
+      </p>
       <h3 className="sub-title case-prizes-title">Что может выпасть</h3>
       <div className="prize-grid">
         {sorted.map((p) => (
@@ -486,8 +515,11 @@ export default function CaseModal({
             data-r={rarityOf(p.value)}
           >
             <span className="prize-tile-val">
-              <Ton size={11} />
-              {fmt(p.value)}
+              {p.kind === "nothing" ? (
+                <span className="prize-cross-tile">✕</span>
+              ) : (
+                <><Ton size={11} />{fmt(p.value)}</>
+              )}
             </span>
             <PrizeArt prize={p} size={52} />
             <span className="prize-tile-chance">{fmtChance(displayedPrizeChance(p, def.prizes, globalReturnFactor))}%</span>

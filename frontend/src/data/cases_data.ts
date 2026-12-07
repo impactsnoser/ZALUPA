@@ -20,6 +20,8 @@ export type CasePrize = {
   weight: number;
   /** 1 — самый частый, чем больше, тем реже */
   rarity: number;
+  /** "nothing" — проигрышный исход (крест), в инвентарь не добавляется */
+  kind?: "nothing";
 };
 
 export type CaseDef = {
@@ -32,7 +34,7 @@ export type CaseDef = {
 };
 
 const RAW: { id: string; title: string; price: number; box: string;
-  prizes: [string, string, number, string, number, number][] }[] = [
+  prizes: [string, string, number, string, number, number, ("nothing" | undefined)?][] }[] = [
   {
     id: "poor-sheikh", title: "Бедный шейх", price: 0.35, box: "gold",
     prizes: [
@@ -243,6 +245,13 @@ const RAW: { id: string; title: string; price: number; box: string;
     ],
   },
   {
+    id: "farm", title: "ФАРМ", price: 0.1, box: "ice",
+    prizes: [
+      ["farm-nothing", "Ничего", 0, "cross.svg", 9860, 1, "nothing"],
+      ["farm-vicecream", "Vice Cream", 4.69, "vicecream.png", 140, 2],
+    ],
+  },
+  {
     id: "legend", title: "Легендарный", price: 2300, box: "gold",
     prizes: [
       ["intelligencecup", "Intelligence Cup", 1020.0, "intelligencecup.png", 3228, 1],
@@ -258,7 +267,7 @@ export const CASES: CaseDef[] = RAW.map((raw) => ({
   title: raw.title,
   price: raw.price,
   box: raw.box,
-  prizes: raw.prizes.map(([id, name, value, image, weight, rarity]) => ({
-    id, name, value, image, weight, rarity,
+  prizes: raw.prizes.map(([id, name, value, image, weight, rarity, kind]) => ({
+    id, name, value, image, weight, rarity, kind,
   })),
 }));
