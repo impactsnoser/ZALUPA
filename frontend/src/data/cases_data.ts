@@ -34,16 +34,34 @@ export type CaseDef = {
 const RAW: { id: string; title: string; price: number; box: string;
   prizes: [string, string, number, string, number, number][] }[] = [
   {
+    id: "poor-sheikh", title: "Бедный шейх", price: 0.35, box: "gold",
+    prizes: [
+      ["sheikh-ton", "0.05 TON", 0.05, "ton.png", 2, 1],
+      ["sheikh-bear", "Мишка", 0.15, "classic-bear.png", 9000, 2],
+      ["sheikh-heart", "Сердце", 0.15, "classic-heart.png", 800, 3],
+      ["sheikh-rose", "Роза", 0.25, "classic-rose.png", 150, 4],
+      ["sheikh-rocket", "Ракета", 0.50, "classic-rocket.png", 20, 5],
+      ["sheikh-champagne", "Шампанское", 0.50, "classic-champagne.png", 20, 6],
+      ["sheikh-diamond", "Алмаз", 1.00, "classic-diamond.png", 4, 7],
+      ["lunarsnake", "Lunar Snake", 4.77, "lunarsnake.png", 1, 8],
+      ["bigyear", "Big Year", 4.82, "bigyear.png", 1, 9],
+      ["candycane", "Candy Cane", 4.84, "candycane.png", 1, 10],
+      ["finepen", "Fine Pen", 8.82, "finepen.png", 1, 11],
+    ],
+  },
+  {
     id: "start", title: "Старт", price: 1, box: "ice",
     prizes: [
       ["start-bear", "Мишка", 0.15, "classic-bear.png", 1451, 1],
       ["start-heart", "Сердце", 0.15, "classic-heart.png", 1460, 2],
       ["start-rose", "Роза", 0.25, "classic-rose.png", 1200, 3],
-      ["start-rocket", "Ракета", 0.50, "classic-rocket.png", 2000, 4],
-      ["start-champagne", "Шампанское", 0.50, "classic-champagne.png", 2000, 5],
+      ["start-rocket", "Ракета", 0.50, "classic-rocket.png", 1950, 4],
+      ["start-champagne", "Шампанское", 0.50, "classic-champagne.png", 1950, 5],
       ["start-diamond", "Алмаз", 1.00, "classic-diamond.png", 1500, 6],
       ["vicecream", "Vice Cream", 4.69, "vicecream.png", 299, 7],
-      ["bunnymuffin", "Bunny Muffin", 9.59, "bunnymuffin.png", 90, 8],
+      ["lunarsnake", "Lunar Snake", 4.77, "lunarsnake.png", 50, 8],
+      ["bunnymuffin", "Bunny Muffin", 9.59, "bunnymuffin.png", 90, 9],
+      ["mythmask", "Myth Mask", 10.9, "mythmask.png", 50, 10],
     ],
   },
   {
@@ -244,23 +262,6 @@ const RAW: { id: string; title: string; price: number; box: string;
       ["algorithmcup", "Algorithm Cup", 1505.0, "algorithmcup.png", 2716, 2],
       ["heartlocket", "Heart Locket", 1550.0, "heartlocket.png", 2681, 3],
       ["plushpepe", "Plush Pepe", 6999.0, "plushpepe.png", 1375, 4],
-    ],
-  },
-  {
-    id: "poor-sheikh", title: "Бедный шейх", price: 0.35, box: "gold",
-    prizes: [
-      ["sheikh-bear", "Мишка", 0.15, "classic-bear.png", 9000, 1],
-      ["sheikh-heart", "Сердце", 0.15, "classic-heart.png", 800, 2],
-      ["sheikh-rose", "Роза", 0.25, "classic-rose.png", 150, 3],
-      ["sheikh-rocket", "Ракета", 0.50, "classic-rocket.png", 20, 4],
-      ["sheikh-champagne", "Шампанское", 0.50, "classic-champagne.png", 20, 5],
-      ["sheikh-diamond", "Алмаз", 1.00, "classic-diamond.png", 4, 6],
-      ["lunarsnake", "Lunar Snake", 4.77, "lunarsnake.png", 1, 7],
-      ["candycane", "Candy Cane", 4.84, "candycane.png", 1, 8],
-      ["bigyear", "Big Year", 4.82, "bigyear.png", 1, 9],
-      ["finepen", "Fine Pen", 8.82, "finepen.png", 1, 10],
-      ["mythmask", "Myth Mask", 10.9, "mythmask.png", 1, 11],
-      ["nekohelmet", "Neko Helmet", 43.2, "nekohelmet.png", 1, 12],
     ],
   },
 ];
