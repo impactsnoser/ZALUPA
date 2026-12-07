@@ -462,6 +462,26 @@ class RocketBet(Base):
     )
 
 
+class FreeCaseOpen(Base):
+    """Отметка об открытии бесплатного кейса (раз в сутки на кейс)."""
+
+    __tablename__ = "free_case_opens"
+    __table_args__ = (
+        UniqueConstraint("user_id", "case_id", "day", name="uq_free_case_open_day"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Дата в UTC формата YYYY-MM-DD — один открытий на кейс в сутки.
+    day: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class CaseBattle(Base):
     """1v1 case battle. Both drops and winner are resolved atomically on server."""
 

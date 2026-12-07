@@ -531,6 +531,8 @@ export const api = {
     request<{ channels: { username: string; url: string; subscribed: boolean }[]; all: boolean }>(
       `/api/case-subscriptions?telegram_id=${telegramId}`,
     ),
+  getFreeCaseStatus: (telegramId: number) =>
+    request<{ cases: Record<string, boolean> }>(`/api/free-case-status?telegram_id=${telegramId}`),
   getOnline: () => request<OnlineStats>("/api/stats/online"),
   getLiveFeed: (limit = 18) => request<{ wins: LiveWin[] }>(`/api/feed/live?limit=${limit}`),
   craftQuote: (telegramId: number, inventoryIds: number[]) =>

@@ -37,6 +37,7 @@ from game_settings import get_global_return_factor
 from database import (
     AppSetting,
     CaseBattle,
+    FreeCaseOpen,
     Gift,
     InventoryItem,
     MinesSession,
@@ -75,7 +76,7 @@ async def public_game_settings(session: AsyncSession = Depends(get_session)):
     }
 MINES_CELLS = 25
 MINES_RTP = 0.95
-ROCKET_RTP = 0.95
+ROCKET_RTP = 0.65  # ниже — ракета чаще падает на малых множителях
 ROCKET_GROWTH = 0.044445
 ROCKET_MAX_MULTIPLIER = 100.0
 
@@ -174,6 +175,28 @@ async def list_cases():
     return CASES
 
 
+@router.get("/free-case-status")
+async def free_case_status(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Какие бесплатные кейсы уже открыты сегодня (по UTC)."""
+    verify_telegram_id(telegram_id, init_data)
+    user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
+    if user is None:
+        return {"cases": {}}
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    rows = (
+        await session.scalars(
+            select(FreeCaseOpen.case_id).where(
+                FreeCaseOpen.user_id == user.id, FreeCaseOpen.day == day
+            )
+        )
+    ).all()
+    return {"cases": {case_id: True for case_id in rows}}
+
+
 @router.get("/case-subscriptions")
 async def case_subscriptions(
     telegram_id: int,
@@ -225,6 +248,20 @@ async def open_case(
                         "Подпишись на каналы проекта, чтобы открывать "
                         "ежедневный кейс: " + ", ".join(f"https://t.me/{ch}" for ch in missing)
                     ),
+                )
+            # Бесплатный кейс — не чаще одного раза в сутки (UTC).
+            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            already = await session.scalar(
+                select(FreeCaseOpen.id).where(
+                    FreeCaseOpen.user_id == user.id,
+                    FreeCaseOpen.case_id == case["id"],
+                    FreeCaseOpen.day == day,
+                )
+            )
+            if already:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Бесплатный кейс можно открывать только раз в сутки. Заходи завтра!",
                 )
 
         if not is_free and user.balance_stars < bet_stars:
@@ -291,6 +328,15 @@ async def open_case(
                 item_name=prize["name"],
                 value_stars=prize_stars,
                 image_url=f"/prizes/{prize['image']}",
+            )
+
+        if is_free:
+            session.add(
+                FreeCaseOpen(
+                    user_id=user.id,
+                    case_id=case["id"],
+                    day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                )
             )
 
     return {

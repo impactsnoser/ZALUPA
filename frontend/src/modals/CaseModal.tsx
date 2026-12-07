@@ -156,6 +156,7 @@ export default function CaseModal({
     { username: string; url: string; subscribed: boolean }[]
   >([]);
   const [subsChecked, setSubsChecked] = useState(false);
+  const [usedToday, setUsedToday] = useState(false);
 
   const isFree = Boolean(def.free || def.price <= 0);
   const subsReady = !isFree || subsChecked;
@@ -168,6 +169,13 @@ export default function CaseModal({
   }, [isFree, telegramId]);
 
   useEffect(() => { loadSubscriptions(); }, [loadSubscriptions]);
+
+  useEffect(() => {
+    if (!isFree) return;
+    api.getFreeCaseStatus(telegramId)
+      .then((res) => setUsedToday(Boolean(res.cases?.[def.id])))
+      .catch(() => {});
+  }, [isFree, telegramId, def.id]);
 
   const centerOffset = (i: number) => i * STEP + ITEM_H / 2 - (viewport.current?.clientHeight ?? 280) / 2;
 
@@ -262,6 +270,7 @@ export default function CaseModal({
         setX(centerOffset(ACTIVE_AT));
       // Обновляем баланс и историю в родителе.
       void onCredited();
+      if (isFree) setUsedToday(true);
       tg?.HapticFeedback?.notificationOccurred(
         won.kind === "nothing" ? "error" : won.value >= def.price ? "success" : "warning",
       );
@@ -297,6 +306,7 @@ export default function CaseModal({
         setBusy(false);
         tg?.HapticFeedback?.notificationOccurred("success");
         void onCredited();
+        if (isFree) setUsedToday(true);
       }, BULK_SPIN_MS + 100);
     };
     try {
@@ -533,14 +543,16 @@ export default function CaseModal({
         <button
           className="case-buy wide"
           onClick={handleBuy}
-          disabled={spinning || busy || (isFree && subsReady && !subsChannels.every((c) => c.subscribed))}
+          disabled={spinning || busy || usedToday || (isFree && subsReady && !subsChannels.every((c) => c.subscribed))}
         >
           {busy && qty > 1
             ? `Открываем ${qty}…`
             : spinning
               ? "Открываем…"
               : isFree
-                ? (qty === 1 ? "Открыть бесплатно" : `Открыть ${qty} ${qtyWord} бесплатно`)
+                ? usedToday
+                  ? "Уже открывал сегодня — завтра снова"
+                  : (qty === 1 ? "Открыть бесплатно" : `Открыть ${qty} ${qtyWord} бесплатно`)
                 : qty === 1
                   ? phase === "done" && bulk.length === 0
                     ? "Открыть ещё раз за"
@@ -556,9 +568,11 @@ export default function CaseModal({
       )}
 
       <p className="case-inventory-note">
-        {def.prizes.some((p) => p.kind === "nothing")
-          ? "ⓘ Если выпадет «Ничего» — приз не начисляется"
-          : "ⓘ Предмет появится в инвентаре"}
+        {isFree
+          ? `ⓘ Бесплатный кейс — один раз в сутки${usedToday ? " · сегодня уже открыт" : ""}`
+          : def.prizes.some((p) => p.kind === "nothing")
+            ? "ⓘ Если выпадет «Ничего» — приз не начисляется"
+            : "ⓘ Предмет появится в инвентаре"}
       </p>
       <h3 className="sub-title case-prizes-title">Что может выпасть</h3>
       <div className="prize-grid">
