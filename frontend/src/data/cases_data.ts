@@ -141,25 +141,6 @@ const RAW: { id: string; title: string; price: number; box: string;
     ],
   },
   {
-    id: "memes", title: "Мемы", price: 15, box: "ember",
-    prizes: [
-      ["jollychimp", "Jolly Chimp", 8.86, "jollychimp.png", 5000, 1],
-      ["evileye", "Evil Eye", 9.31, "evileye.png", 2000, 2],
-      ["bunnymuffin", "Bunny Muffin", 9.59, "bunnymuffin.png", 1200, 3],
-      ["jellybunny", "Jelly Bunny", 10.00, "jellybunny.png", 700, 4],
-      ["mythmask", "Myth Mask", 10.90, "mythmask.png", 400, 5],
-      ["madpumpkin", "Mad Pumpkin", 12.90, "madpumpkin.png", 250, 6],
-      ["skullflower", "Skull Flower", 13.20, "skullflower.png", 110, 7],
-      ["flyingbroom", "Flying Broom", 13.70, "flyingbroom.png", 100, 8],
-      ["snoopcigar", "Snoop Cigar", 17.30, "snoopcigar.png", 100, 9],
-      ["ufcstrike", "UFC Strike", 19.30, "ufcstrike.png", 60, 10],
-      ["khabibspapakha", "Khabib's Papakha", 30.00, "khabibspapakha.png", 40, 11],
-      ["voodoodoll", "Voodoo Doll", 42.80, "voodoodoll.png", 20, 12],
-      ["nekohelmet", "Neko Helmet", 43.20, "nekohelmet.png", 10, 13],
-      ["bondedring", "Bonded Ring", 47.70, "bondedring.png", 10, 14],
-    ],
-  },
-  {
     id: "collect", title: "Коллекционный", price: 33, box: "ember",
     prizes: [
       ["jellybunny", "Jelly Bunny", 10.0, "jellybunny.png", 310, 1],
@@ -254,16 +235,6 @@ const RAW: { id: string; title: string; price: number; box: string;
       ["scaredcat", "Scared Cat", 289.7, "scaredcat.png", 250, 6],
       ["durovscap", "Durov's Cap", 428.4, "durovscap.png", 100, 7],
       ["resistancedog", "Resistance Dog", 524.3, "resistancedog.png", 50, 8],
-    ],
-  },
-  {
-    id: "premium", title: "Премиальный", price: 490, box: "berry",
-    prizes: [
-      ["heroichelmet", "Heroic Helmet", 186.9, "heroichelmet.png", 2361, 1],
-      ["preciouspeach", "Precious Peach", 275.4, "preciouspeach.png", 2084, 2],
-      ["scaredcat", "Scared Cat", 289.7, "scaredcat.png", 2051, 3],
-      ["durovscap", "Durov's Cap", 428.4, "durovscap.png", 1809, 4],
-      ["resistancedog", "Resistance Dog", 524.3, "resistancedog.png", 1695, 5],
     ],
   },
   {
