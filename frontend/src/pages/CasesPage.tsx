@@ -115,8 +115,7 @@ export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void
               </span>
               <span className="case-meta">
                 <span className="price-tag">
-                  <Ton size={15} />
-                  {fmt(c.price)}
+                  {c.free ? "Бесплатно" : <><Ton size={15} />{fmt(c.price)}</>}
                 </span>
               </span>
             </button>

@@ -30,10 +30,12 @@ export type CaseDef = {
   price: number;
   /** Ключ палитры коробки из ui/GiftBox */
   box: string;
+  /** Бесплатный кейс — ставка не списывается */
+  free?: boolean;
   prizes: CasePrize[];
 };
 
-const RAW: { id: string; title: string; price: number; box: string;
+const RAW: { id: string; title: string; price: number; box: string; free?: boolean;
   prizes: [string, string, number, string, number, number, ("nothing" | undefined)?][] }[] = [
   {
     id: "poor-sheikh", title: "Бедный шейх", price: 0.35, box: "gold",
@@ -261,7 +263,7 @@ const RAW: { id: string; title: string; price: number; box: string;
     ],
   },
   {
-    id: "daily", title: "Ежедневный", price: 0.1, box: "ice",
+    id: "daily", title: "Ежедневный", price: 0, box: "ice", free: true,
     prizes: [
       ["daily-ton-001", "0.01 TON", 0.01, "ton.png", 4000, 1],
       ["daily-ton-003", "0.03 TON", 0.03, "ton.png", 3000, 2],
@@ -279,6 +281,7 @@ export const CASES: CaseDef[] = RAW.map((raw) => ({
   title: raw.title,
   price: raw.price,
   box: raw.box,
+  free: raw.free,
   prizes: raw.prizes.map(([id, name, value, image, weight, rarity, kind]) => ({
     id, name, value, image, weight, rarity, kind,
   })),

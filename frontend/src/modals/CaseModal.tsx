@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { SellResult } from "../api";
 import { chanceOf, getCase, paybackChance, rtpOf, type Prize } from "../data/cases";
@@ -151,6 +151,23 @@ export default function CaseModal({
   // sellValueStars хранится для обратной совместимости с API, интерфейс показывает TON
   const [prizeAction, setPrizeAction] = useState<"pending" | "kept" | "sold">("pending");
   const [sellPrizeBusy, setSellPrizeBusy] = useState(false);
+  // Обязательная подписка на каналы (бесплатный кейс).
+  const [subsChannels, setSubsChannels] = useState<
+    { username: string; url: string; subscribed: boolean }[]
+  >([]);
+  const [subsChecked, setSubsChecked] = useState(false);
+
+  const isFree = Boolean(def.free || def.price <= 0);
+  const subsReady = !isFree || subsChecked;
+
+  const loadSubscriptions = useCallback(() => {
+    if (!isFree) return;
+    api.getCaseSubscriptions(telegramId)
+      .then((res) => { setSubsChannels(res.channels); setSubsChecked(true); })
+      .catch(() => setSubsChecked(true));
+  }, [isFree, telegramId]);
+
+  useEffect(() => { loadSubscriptions(); }, [loadSubscriptions]);
 
   const centerOffset = (i: number) => i * STEP + ITEM_H / 2 - (viewport.current?.clientHeight ?? 280) / 2;
 
@@ -180,7 +197,11 @@ export default function CaseModal({
 
   async function open() {
     if (phase === "spinning" || busy) return;
-    if (balance < def.price) {
+    if (isFree && subsReady && subsChannels.some((c) => !c.subscribed)) {
+      loadSubscriptions();
+      return;
+    }
+    if (!isFree && balance < def.price) {
       setNeedDeposit(true);
       return;
     }
@@ -251,7 +272,11 @@ export default function CaseModal({
   // поэтому вызываем его последовательно и копим результаты.
   async function openMany() {
     if (phase === "spinning" || busy) return;
-    if (balance < def.price * qty) {
+    if (isFree && subsReady && subsChannels.some((c) => !c.subscribed)) {
+      loadSubscriptions();
+      return;
+    }
+    if (!isFree && balance < def.price * qty) {
       setNeedDeposit(true);
       return;
     }
@@ -477,22 +502,51 @@ export default function CaseModal({
         ))}
       </div>
 
+      {isFree && subsReady && subsChannels.length > 0 && (
+        <div className="case-subscribe">
+          <p className="case-subscribe-title">Подпишись на каналы проекта, чтобы открывать кейс бесплатно:</p>
+          <div className="case-subscribe-list">
+            {subsChannels.map((ch) => (
+              <button
+                key={ch.username}
+                type="button"
+                className={`case-subscribe-row${ch.subscribed ? " done" : ""}`}
+                onClick={() => tg?.openTelegramLink?.(ch.url)}
+              >
+                <span className="case-subscribe-ico">{ch.subscribed ? "✓" : "→"}</span>
+                <span>@{ch.username}</span>
+                <small>{ch.subscribed ? "вы подписаны" : "подписаться"}</small>
+              </button>
+            ))}
+          </div>
+          <button className="btn outline wide small" onClick={loadSubscriptions} disabled={spinning || busy}>
+            Проверить подписку
+          </button>
+        </div>
+      )}
+
       {needDeposit ? (
         <button className="case-buy wide" onClick={onDeposit}>
           Пополнить баланс
         </button>
       ) : (
-        <button className="case-buy wide" onClick={handleBuy} disabled={spinning || busy}>
+        <button
+          className="case-buy wide"
+          onClick={handleBuy}
+          disabled={spinning || busy || (isFree && subsReady && !subsChannels.every((c) => c.subscribed))}
+        >
           {busy && qty > 1
             ? `Открываем ${qty}…`
             : spinning
               ? "Открываем…"
-              : qty === 1
-                ? phase === "done" && bulk.length === 0
-                  ? "Открыть ещё раз за"
-                  : "Открыть кейс за"
-                : `Открыть ${qty} ${qtyWord} за`}
-          {!spinning && !(busy && qty > 1) && (
+              : isFree
+                ? (qty === 1 ? "Открыть бесплатно" : `Открыть ${qty} ${qtyWord} бесплатно`)
+                : qty === 1
+                  ? phase === "done" && bulk.length === 0
+                    ? "Открыть ещё раз за"
+                    : "Открыть кейс за"
+                  : `Открыть ${qty} ${qtyWord} за`}
+          {!isFree && !spinning && !(busy && qty > 1) && (
             <>
               <Ton size={16} />
               {fmt(def.price * qty)}

@@ -121,6 +121,25 @@ async def send_message(chat_id: int, text: str) -> None:
     await _call("sendMessage", {"chat_id": chat_id, "text": text})
 
 
+async def is_subscribed(channel_username: str, user_id: int) -> bool:
+    """Проверяет подписку пользователя на канал через getChatMember.
+
+    Возвращает False, если бот не смог проверить (нет прав, сеть,.cnf ошибка) —
+    бесплатный кейс в таком случае не открывается.
+    """
+    try:
+        member = await _call(
+            "getChatMember",
+            {"chat_id": f"@{channel_username.lstrip('@')}", "user_id": user_id},
+        )
+    except BotApiError as exc:
+        log.warning("getChatMember @%s: %s", channel_username, exc)
+        return False
+    status = (member or {}).get("status") if isinstance(member, dict) else None
+    # 'left'/'kicked' — не подписан; остальные статусы считаем подпиской.
+    return status not in (None, "left", "kicked")
+
+
 async def transfer_business_gift(
     *, business_connection_id: str, owned_gift_id: str, recipient_id: int,
     star_count: int = 0

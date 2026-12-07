@@ -19,8 +19,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import MAX_LUCK, SELL_COEF, STARS_PER_TON, VAULT_RESERVE_REQUIRED
+from config import (
+    MAX_LUCK, SELL_COEF, STARS_PER_TON, VAULT_RESERVE_REQUIRED,
+    REQUIRED_SUBSCRIPTION_CHANNELS,
+)
 import live_feed
+import telegram_bot
 from craft_data import (
     CRAFT_MAX_ITEMS,
     CRAFT_MAX_MULTIPLIER,
@@ -170,6 +174,25 @@ async def list_cases():
     return CASES
 
 
+@router.get("/case-subscriptions")
+async def case_subscriptions(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Статус подписки на обязательные каналы (для бесплатного кейса)."""
+    verify_telegram_id(telegram_id, init_data)
+    channels = [
+        {
+            "username": ch,
+            "url": f"https://t.me/{ch}",
+            "subscribed": await telegram_bot.is_subscribed(ch, telegram_id),
+        }
+        for ch in REQUIRED_SUBSCRIPTION_CHANNELS
+    ]
+    return {"channels": channels, "all": all(c["subscribed"] for c in channels)}
+
+
 class CaseOpenRequest(BaseModel):
     telegram_id: int
     case_id: str = Field(min_length=1, max_length=64)
@@ -183,11 +206,28 @@ async def open_case(
 ):
     verify_telegram_id(req.telegram_id, init_data)
     case = _case(req.case_id)
-    bet_stars = _ton_to_stars(case["price"])
+    is_free = bool(case.get("free") or case["price"] <= 0)
+    bet_stars = 0 if is_free else _ton_to_stars(case["price"])
 
     async with session.begin():
         user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
-        if user.balance_stars < bet_stars:
+
+        # Бесплатный кейс требует подписки на все каналы проекта.
+        if is_free:
+            missing = [
+                ch for ch in REQUIRED_SUBSCRIPTION_CHANNELS
+                if not await telegram_bot.is_subscribed(ch, req.telegram_id)
+            ]
+            if missing:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Подпишись на каналы проекта, чтобы открывать "
+                        "ежедневный кейс: " + ", ".join(f"https://t.me/{ch}" for ch in missing)
+                    ),
+                )
+
+        if not is_free and user.balance_stars < bet_stars:
             raise HTTPException(status_code=400, detail="Недостаточно средств")
 
         # Удача складывается: общая на кейс + персональная для игрока.
@@ -196,15 +236,16 @@ async def open_case(
         luck = min(MAX_LUCK, case_luck * user_luck)
         return_factor = await get_global_return_factor(session)
 
-        user.balance_stars -= bet_stars
-        _add_transaction(
-            session,
-            user,
-            amount=-bet_stars,
-            kind="case_bet",
-            label=f"Кейс «{case['title']}»",
-            reference=case["id"],
-        )
+        if not is_free:
+            user.balance_stars -= bet_stars
+            _add_transaction(
+                session,
+                user,
+                amount=-bet_stars,
+                kind="case_bet",
+                label=f"Кейс «{case['title']}»",
+                reference=case["id"],
+            )
 
         prize = _draw_prize(case, luck, return_factor)
         # «Ничего» — проигрышный исход: ставка уже списана, больше ничего не начисляем.
@@ -352,7 +393,8 @@ class BattleJoinRequest(BaseModel):
 
 @router.get("/battles/cases")
 async def battle_cases():
-    return [_battle_card(case) for case in CASES]
+    # Бесплатный ежедневный кейс не участвует в битвах (там обязательна ставка).
+    return [_battle_card(case) for case in CASES if not (case.get("free") or case["price"] <= 0)]
 
 
 @router.get("/battles/lobby")
@@ -411,6 +453,8 @@ async def create_battle(
 ):
     verify_telegram_id(req.telegram_id, init_data)
     case = _case(req.case_id)
+    if case.get("free") or case["price"] <= 0:
+        raise HTTPException(status_code=400, detail="Бесплатный кейс нельзя использовать в битве")
     bet_stars = _ton_to_stars(case["price"])
     async with session.begin():
         user = await _user_by_telegram_id(session, req.telegram_id, lock=True)

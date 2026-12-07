@@ -527,6 +527,10 @@ export async function request<T>(
 
 export const api = {
   getGameSettings: () => request<GlobalGameSettings>("/api/game-settings"),
+  getCaseSubscriptions: (telegramId: number) =>
+    request<{ channels: { username: string; url: string; subscribed: boolean }[]; all: boolean }>(
+      `/api/case-subscriptions?telegram_id=${telegramId}`,
+    ),
   getOnline: () => request<OnlineStats>("/api/stats/online"),
   getLiveFeed: (limit = 18) => request<{ wins: LiveWin[] }>(`/api/feed/live?limit=${limit}`),
   craftQuote: (telegramId: number, inventoryIds: number[]) =>

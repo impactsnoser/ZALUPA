@@ -265,7 +265,8 @@ CASES: list[dict] = [
     {
         "id": "daily",
         "title": "Ежедневный",
-        "price": 0.1,
+        "price": 0,
+        "free": True,
         "box": "ice",
         # веса ненулевых призов в сумме = 10 000; NFT с весом 0 только в превью
         "prizes": [

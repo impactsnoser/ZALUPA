@@ -31,6 +31,16 @@ STARS_PER_TON = max(1, _env_int("STARS_PER_TON", 100))
 # Приветственный баланс новому игроку (0 = отключено).
 WELCOME_STARS = max(0, _env_int("WELCOME_STARS", 0))
 
+# Каналы, подписка на которые обязательна для бесплатного ежедневного кейса.
+# Бот должен быть участником/админом этих каналов, иначе getChatMember не работает.
+REQUIRED_SUBSCRIPTION_CHANNELS = tuple(
+    ch.strip().lstrip("@")
+    for ch in os.getenv(
+        "REQUIRED_SUBSCRIPTION_CHANNELS", "qvizsorry,PresentKlein"
+    ).split(",")
+    if ch.strip()
+)
+
 # Пополнение TON: адрес кошелька проекта и API для проверки переводов.
 # Адрес публичный (не секрет), поэтому оставлен значением по умолчанию.
 # Переопределяется переменной TON_DEPOSIT_ADDRESS в Railway.

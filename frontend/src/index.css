@@ -287,6 +287,16 @@ audio#secret-track { display: none; }
 .prize-cross { color: #ff5f6d; font: 800 0.82em var(--font-display); line-height: 1; text-shadow: 0 2px 10px rgba(255, 60, 80, .55); }
 .prize-cross-tile { color: #ff5f6d; font-weight: 800; }
 .drop-result strong.drop-nothing { color: #ff7a86; }
+
+/* Обязательная подписка на каналы (бесплатный кейс) */
+.case-subscribe { display: grid; gap: 8px; margin: 10px 0; padding: 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: var(--felt-2); }
+.case-subscribe-title { margin: 0; font-size: 13px; line-height: 1.4; color: var(--snow); }
+.case-subscribe-list { display: grid; gap: 6px; }
+.case-subscribe-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; background: rgba(255,255,255,.04); color: var(--snow); cursor: pointer; text-align: left; font-size: 14px; }
+.case-subscribe-row.done { border-color: rgba(91, 230, 160, .35); }
+.case-subscribe-ico { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(255,95,109,.18); color: #ff7a86; font-weight: 700; flex: 0 0 auto; }
+.case-subscribe-row.done .case-subscribe-ico { background: rgba(91,230,160,.18); color: #6ce0a5; }
+.case-subscribe-row small { margin-left: auto; color: var(--snow-dim); font-size: 11px; }
 .prize-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .prize-tile {
   position: relative; display: grid; place-items: center; aspect-ratio: 1; border-radius: var(--r-tile);
