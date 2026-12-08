@@ -80,6 +80,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const [result, setResult] = useState<UpgradeResult | null>(null);
   const [error, setError] = useState("");
   const [returnFactor, setReturnFactor] = useState(0.8);
+  const [betTon, setBetTon] = useState("");
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -111,21 +112,23 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
 
   const fromItems = user?.inventory.filter((item) => fromIds.includes(item.inventory_id)) ?? [];
   const tonRate = starsPerTon ?? 100;
-  const fromValue = fromItems.reduce((sum, item) => sum + item.price_stars, 0);
+  const betStars = Math.round(Math.max(0, Number(betTon || 0)) * tonRate);
+  const itemsValue = fromItems.reduce((sum, item) => sum + item.price_stars, 0);
+  const fromValue = itemsValue + betStars;
   const fromValueTon = fromValue / tonRate;
   const firstFromItem = fromItems[0] ?? null;
-  const toGift = fromItems.length > 0 && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
+  const toGift = (fromItems.length > 0 || betStars > 0) && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
   const mysteryTargets = gifts.filter((gift) => gift.is_nft);
   const mysteryPreview = mysteryTargets.length > 0
     ? mysteryTargets.reduce((sum, gift) => sum + Math.min(1, (fromValue / gift.price_stars) * MARGIN), 0) / mysteryTargets.length
     : 0;
   const preview = mode === "mystery"
     ? mysteryPreview
-    : firstFromItem && toGift ? (fromValue / toGift.price_stars) * MARGIN : 0;
+    : (fromItems.length > 0 || betStars > 0) && toGift ? (fromValue / toGift.price_stars) * MARGIN : 0;
   const chance = preview;
   const pct = chance * 100;
   const rolling = state === "rolling";
-  const canUpgrade = fromItems.length > 0 && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
+  const canUpgrade = (fromItems.length > 0 || betStars > 0) && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
   const ringRest = mode === "mystery" ? "rgba(211, 180, 255, .15)" : "rgba(204, 183, 218, .16)";
   const ringFill = mode === "mystery" ? "rgba(207, 156, 255, .38)" : "rgba(226, 204, 238, .34)";
 
@@ -138,7 +141,8 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
     try {
       const res = await api.upgrade({
         telegram_id: telegramId,
-        inventory_ids: fromIds,
+        ...(fromIds.length > 0 ? { inventory_ids: fromIds } : {}),
+        ...(betStars > 0 ? { bet_stars: betStars } : {}),
         ...(mode === "mystery" ? { mystery: true } : { target_gift_id: toGift!.id }),
       });
       setResult(res);
@@ -148,6 +152,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
       tg?.HapticFeedback?.notificationOccurred(res.win ? "success" : "error");
       setFromIds([]);
       setToId(null);
+      setBetTon("");
       await load();
     } catch (e) {
       setState("ready");
@@ -156,7 +161,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   }
 
   const fromList: PickItem[] = (user?.inventory ?? []).map((i) => ({ key: i.inventory_id, name: i.name, price: i.price_stars, imageUrl: i.image_url }));
-  const toList: PickItem[] = fromItems.length > 0
+  const toList: PickItem[] = (fromItems.length > 0 || betStars > 0)
     ? gifts.filter((g) => g.price_stars > fromValue).map((g) => ({ key: g.id, name: g.name, price: g.price_stars, imageUrl: g.image_url }))
     : [];
 
@@ -254,6 +259,29 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
               <i />
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="upg-ton-bet" style={{ display: "grid", gap: "6px", padding: "10px 14px", borderRadius: "14px", background: "rgba(255,255,255,0.03)", border: "1px solid var(--line)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--snow-dim)" }}>
+          <span>Добавить ставку из баланса TON</span>
+          <span>Баланс: {user ? fmt(user.balance_ton ?? 0) : "0"} TON</span>
+        </div>
+        <div style={{ display: "flex", gap: "6px" }}>
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            placeholder="0.00 TON"
+            value={betTon}
+            onChange={(e) => setBetTon(e.target.value)}
+            disabled={rolling}
+            style={{ flex: 1, padding: "6px 10px", borderRadius: "8px", background: "rgba(0,0,0,0.3)", border: "1px solid var(--line)", color: "#fff", fontSize: "13px" }}
+          />
+          <button type="button" className="btn secondary" onClick={() => setBetTon("0.1")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+0.1</button>
+          <button type="button" className="btn secondary" onClick={() => setBetTon("0.5")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+0.5</button>
+          <button type="button" className="btn secondary" onClick={() => setBetTon("1")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+1</button>
+          <button type="button" className="btn secondary" onClick={() => user && setBetTon(String(user.balance_ton))} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>Max</button>
         </div>
       </div>
 

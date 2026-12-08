@@ -289,7 +289,7 @@ class Upgrade(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    from_gift_id: Mapped[int] = mapped_column(ForeignKey("gifts.id"), nullable=False)
+    from_gift_id: Mapped[int | None] = mapped_column(ForeignKey("gifts.id"), nullable=True)
     to_gift_id: Mapped[int] = mapped_column(ForeignKey("gifts.id"), nullable=False)
     chance: Mapped[float] = mapped_column(Float, nullable=False)
     is_win: Mapped[bool] = mapped_column(Boolean, nullable=False)

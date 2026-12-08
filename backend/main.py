@@ -119,6 +119,7 @@ class UpgradeRequest(BaseModel):
     inventory_id: int | None = None
     target_gift_id: int | None = None
     mystery: bool = False
+    bet_stars: int = Field(default=0, ge=0)
 
 
 class RegisterRequest(BaseModel):
@@ -662,8 +663,11 @@ async def upgrade(
         if req.inventory_ids is not None
         else ([req.inventory_id] if req.inventory_id is not None else [])
     )
-    if not inventory_ids or len(inventory_ids) > 6:
-        raise HTTPException(status_code=422, detail="Выберите от 1 до 6 подарков")
+    bet_stars = req.bet_stars or 0
+    if not inventory_ids and bet_stars <= 0:
+        raise HTTPException(status_code=422, detail="Выберите подарки из инвентаря или укажите ставку в TON")
+    if len(inventory_ids) > 6:
+        raise HTTPException(status_code=422, detail="Выберите не более 6 подарков")
 
     init_data = init_data or payload.get("init_data")
     verify_telegram_id(req.telegram_id, init_data)
@@ -678,26 +682,41 @@ async def upgrade(
         if user is None:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
 
-        if len(set(inventory_ids)) != len(inventory_ids):
-            raise HTTPException(status_code=400, detail="Подарки не должны повторяться")
-
-        # Все выбранные предметы должны принадлежать пользователю и блокируются
-        # одной транзакцией, чтобы нельзя было потратить подарок дважды.
-        items = list(await session.scalars(
-            select(InventoryItem)
-            .options(selectinload(InventoryItem.gift))
-            .where(
-                InventoryItem.id.in_(inventory_ids),
-                InventoryItem.user_id == user.id,
+        if bet_stars > 0:
+            if user.balance_stars < bet_stars:
+                raise HTTPException(status_code=400, detail="Недостаточно средств")
+            user.balance_stars -= bet_stars
+            _add_transaction(
+                session,
+                user,
+                amount=-bet_stars,
+                kind="upgrade_bet",
+                label="Апгрейд: ставка",
             )
-            .order_by(InventoryItem.id)
-            .with_for_update()
-        ))
-        if len(items) != len(inventory_ids):
-            raise HTTPException(status_code=404, detail="Один или несколько подарков не найдены в инвентаре")
+
+        if inventory_ids:
+            if len(set(inventory_ids)) != len(inventory_ids):
+                raise HTTPException(status_code=400, detail="Подарки не должны повторяться")
+
+            # Все выбранные предметы должны принадлежать пользователю и блокируются
+            # одной транзакцией, чтобы нельзя было потратить подарок дважды.
+            items = list(await session.scalars(
+                select(InventoryItem)
+                .options(selectinload(InventoryItem.gift))
+                .where(
+                    InventoryItem.id.in_(inventory_ids),
+                    InventoryItem.user_id == user.id,
+                )
+                .order_by(InventoryItem.id)
+                .with_for_update()
+            ))
+            if len(items) != len(inventory_ids):
+                raise HTTPException(status_code=404, detail="Один или несколько подарков не найдены в инвентаре")
+        else:
+            items = []
 
         source_gifts: list[Gift] = []
-        from_price = 0
+        from_price = bet_stars
         for item in items:
             # Кейсовые предметы хранятся как prize_* без gift_id. Если предмет
             # есть в каталоге, связываем его по имени.
@@ -742,9 +761,10 @@ async def upgrade(
         roll = secrets.randbelow(RNG_PRECISION) / RNG_PRECISION  # [0, 1)
         is_win = roll < chance
 
-        await session.execute(delete(InventoryItem).where(
-            InventoryItem.id.in_(inventory_ids), InventoryItem.user_id == user.id
-        ))
+        if inventory_ids:
+            await session.execute(delete(InventoryItem).where(
+                InventoryItem.id.in_(inventory_ids), InventoryItem.user_id == user.id
+            ))
 
         new_inventory_id = None
         if is_win:
@@ -773,15 +793,26 @@ async def upgrade(
                 image_url=target.image_url,
             )
 
-        session.add_all(
-            [Upgrade(
-                user_id=user.id,
-                from_gift_id=source_gift.id,
-                to_gift_id=target.id,
-                chance=chance,
-                is_win=is_win,
-            ) for source_gift in source_gifts]
-        )
+        if source_gifts:
+            session.add_all(
+                [Upgrade(
+                    user_id=user.id,
+                    from_gift_id=source_gift.id,
+                    to_gift_id=target.id,
+                    chance=chance,
+                    is_win=is_win,
+                ) for source_gift in source_gifts]
+            )
+        else:
+            session.add(
+                Upgrade(
+                    user_id=user.id,
+                    from_gift_id=None,
+                    to_gift_id=target.id,
+                    chance=chance,
+                    is_win=is_win,
+                )
+            )
 
     return {
         "win": is_win,
@@ -789,6 +820,8 @@ async def upgrade(
         "chance": round(chance, 6),  # шанс 0..1
         "new_inventory_id": new_inventory_id,
         "consumed_count": len(items),
+        "balance_stars": user.balance_stars,
+        "balance_ton": stars_to_ton(user.balance_stars),
         "reward": {
             "name": target.name,
             "price_stars": target.price_stars,

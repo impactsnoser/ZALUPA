@@ -398,6 +398,8 @@ export interface UpgradeResult {
   chance: number; // 0..1
   new_inventory_id: number | null;
   consumed_count?: number;
+  balance_stars?: number;
+  balance_ton?: number;
   reward: Pick<Gift, "name" | "price_stars" | "image_url" | "is_nft"> | null;
 }
 
@@ -560,10 +562,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ telegram_id: telegramId, username }),
     }),
-  upgrade: (body: { telegram_id: number; inventory_ids: number[]; target_gift_id?: number; mystery?: boolean }) => {
+  upgrade: (body: { telegram_id: number; inventory_ids?: number[]; target_gift_id?: number; mystery?: boolean; bet_stars?: number }) => {
     const form = new URLSearchParams({
       telegram_id: String(body.telegram_id),
-      inventory_ids: JSON.stringify(body.inventory_ids),
+      ...(body.inventory_ids && body.inventory_ids.length > 0 ? { inventory_ids: JSON.stringify(body.inventory_ids) } : {}),
+      ...(body.bet_stars !== undefined && body.bet_stars > 0 ? { bet_stars: String(body.bet_stars) } : {}),
       ...(body.target_gift_id !== undefined ? { target_gift_id: String(body.target_gift_id) } : {}),
       ...(body.mystery ? { mystery: "true" } : {}),
       ...(tg?.initData ? { init_data: tg.initData } : {}),
