@@ -210,7 +210,6 @@ async def case_subscriptions(
 
 
 class CaseOpenRequest(BaseModel):
-    telegram_id: int
     case_id: str = Field(min_length=1, max_length=64)
 
 

@@ -628,9 +628,9 @@ export const api = {
       inventory_id: number;
       balance_stars: number;
       balance_ton: number;
-    }>("/api/cases/open", {
+    }>(`/api/cases/open?telegram_id=${telegramId}`, {
       method: "POST",
-      body: JSON.stringify({ telegram_id: telegramId, case_id: caseId }),
+      body: JSON.stringify({ case_id: caseId }),
     }),
   sellInventoryItem: (telegramId: number, inventoryId: number) =>
     request<SellResult>("/api/inventory/sell-item", {
