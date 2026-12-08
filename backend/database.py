@@ -504,11 +504,11 @@ class CaseBattle(Base):
 SEED_GIFTS = [
     # name, price_stars, image_url, is_nft
     ("Мишка", 15, "/prizes/classic-bear.png", False),
-    ("Сердце", 25, "/prizes/classic-heart.png", False),
+    ("Сердце", 15, "/prizes/classic-heart.png", False),
     ("Подарок", 50, "/prizes/classic-gift.png", False),
-    ("Роза", 100, "/prizes/classic-rose.png", False),
-    ("Торт", 250, "/prizes/classic-cake.png", True),
-    ("Кубок", 500, "/prizes/classic-cup.png", True),
+    ("Роза", 25, "/prizes/classic-rose.png", False),
+    ("Торт", 50, "/prizes/classic-cake.png", True),
+    ("Кубок", 100, "/prizes/classic-cup.png", True),
 ]
 
 

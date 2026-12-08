@@ -117,12 +117,12 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const toGift = fromItems.length > 0 && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
   const mysteryTargets = gifts.filter((gift) => gift.is_nft);
   const mysteryPreview = mysteryTargets.length > 0
-    ? mysteryTargets.reduce((sum, gift) => sum + Math.min(1, (fromValue / gift.price_stars) * MARGIN * returnFactor), 0) / mysteryTargets.length
+    ? mysteryTargets.reduce((sum, gift) => sum + Math.min(1, (fromValue / gift.price_stars) * MARGIN), 0) / mysteryTargets.length
     : 0;
   const preview = mode === "mystery"
     ? mysteryPreview
-    : firstFromItem && toGift ? (fromValue / toGift.price_stars) * MARGIN * returnFactor : 0;
-  const chance = result ? result.chance : preview;
+    : firstFromItem && toGift ? (fromValue / toGift.price_stars) * MARGIN : 0;
+  const chance = preview;
   const pct = chance * 100;
   const rolling = state === "rolling";
   const canUpgrade = fromItems.length > 0 && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
@@ -304,7 +304,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
 
       {result && !rolling && (
         <small className="upg-roll muted">
-          Бросок {(result.roll * 100).toFixed(2).replace(".", ",")}%, нужно меньше {(result.chance * 100).toFixed(2).replace(".", ",")}%
+          Бросок {(result.roll * 100).toFixed(2).replace(".", ",")}%, шанс {(preview * 100).toFixed(2).replace(".", ",")}%
         </small>
       )}
 
