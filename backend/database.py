@@ -676,6 +676,23 @@ async def seed_db() -> None:
     """Идемпотентно синхронизирует каталог и начальные данные."""
     async with SessionLocal() as session:
         async with session.begin():
+            # Авто-миграция: добавить колонку has_access если её нет (для PostgreSQL)
+            from sqlalchemy import text, inspect
+            try:
+                result = await session.execute(text("""
+                    SELECT column_name FROM information_schema.columns 
+                    WHERE table_name = 'users' AND column_name = 'has_access'
+                """))
+                if not result.scalar():
+                    await session.execute(text(
+                        "ALTER TABLE users ADD COLUMN has_access BOOLEAN NOT NULL DEFAULT FALSE"
+                    ))
+                    await session.flush()
+                    print("Migration: added has_access column to users")
+            except Exception as e:
+                # На SQLite или если таблицы ещё нет — игнорируем
+                pass
+
             # Каталог Telegram-подарков нужен для выбора целей апгрейда.
             # Цены в gifts.py указаны в TON; внутренняя валюта хранится в Stars
             # по настроенному курсу проекта. Существующие id и ссылки
