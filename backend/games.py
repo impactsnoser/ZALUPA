@@ -223,112 +223,112 @@ async def open_case(
     is_free = bool(case.get("free") or case["price"] <= 0)
     bet_stars = 0 if is_free else _ton_to_stars(case["price"])
 
-    async with session.begin():
-        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    # Сессия уже в транзакции от get_session dependency
+    user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
 
-        # Бесплатный кейс требует подписки на все каналы проекта.
-        if is_free:
-            missing = [
-                ch for ch in REQUIRED_SUBSCRIPTION_CHANNELS
-                if not await telegram_bot.is_subscribed(ch, user.telegram_id)
-            ]
-            if missing:
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        "Подпишись на каналы проекта, чтобы открывать "
-                        "ежедневный кейс: " + ", ".join(f"https://t.me/{ch}" for ch in missing)
-                    ),
-                )
-            # Бесплатный кейс — не чаще одного раза в сутки (UTC).
-            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            already = await session.scalar(
-                select(FreeCaseOpen.id).where(
-                    FreeCaseOpen.user_id == user.id,
-                    FreeCaseOpen.case_id == case["id"],
-                    FreeCaseOpen.day == day,
-                )
+    # Бесплатный кейс требует подписки на все каналы проекта.
+    if is_free:
+        missing = [
+            ch for ch in REQUIRED_SUBSCRIPTION_CHANNELS
+            if not await telegram_bot.is_subscribed(ch, user.telegram_id)
+        ]
+        if missing:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Подпишись на каналы проекта, чтобы открывать "
+                    "ежедневный кейс: " + ", ".join(f"https://t.me/{ch}" for ch in missing)
+                ),
             )
-            if already:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Бесплатный кейс можно открывать только раз в сутки. Заходи завтра!",
-                )
-
-        if not is_free and user.balance_stars < bet_stars:
-            raise HTTPException(status_code=400, detail="Недостаточно средств")
-
-        # Удача складывается: общая на кейс + персональная для игрока.
-        case_luck = await _case_luck(session, case["id"])
-        user_luck = max(1.0, min(MAX_LUCK, float(user.luck_multiplier or 1.0)))
-        luck = min(MAX_LUCK, case_luck * user_luck)
-        return_factor = await get_global_return_factor(session)
-
-        if not is_free:
-            user.balance_stars -= bet_stars
-            _add_transaction(
-                session,
-                user,
-                amount=-bet_stars,
-                kind="case_bet",
-                label=f"Кейс «{case['title']}»",
-                reference=case["id"],
+        # Бесплатный кейс — не чаще одного раза в сутки (UTC).
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        already = await session.scalar(
+            select(FreeCaseOpen.id).where(
+                FreeCaseOpen.user_id == user.id,
+                FreeCaseOpen.case_id == case["id"],
+                FreeCaseOpen.day == day,
+            )
+        )
+        if already:
+            raise HTTPException(
+                status_code=429,
+                detail="Бесплатный кейс можно открывать только раз в сутки. Заходи завтра!",
             )
 
-        prize = _draw_prize(case, luck, return_factor)
-        # «Ничего» — проигрышный исход: ставка уже списана, больше ничего не начисляем.
-        is_nothing = prize.get("kind") == "nothing"
-        prize_stars = 0 if is_nothing else _ton_to_stars(prize["value"])
+    if not is_free and user.balance_stars < bet_stars:
+        raise HTTPException(status_code=400, detail="Недостаточно средств")
 
-        inventory_item = None
-        if not is_nothing:
-            # Приз именуем как в каталоге: запасной emoji не нужен, есть картинка.
-            inventory_item = InventoryItem(
-                    user_id=user.id,
-                    prize_name=prize["name"],
-                    prize_value_stars=prize_stars,
-                    prize_image_url=f"/prizes/{prize['image']}",
-                    prize_emoji=None,
+    # Удача складывается: общая на кейс + персональная для игрока.
+    case_luck = await _case_luck(session, case["id"])
+    user_luck = max(1.0, min(MAX_LUCK, float(user.luck_multiplier or 1.0)))
+    luck = min(MAX_LUCK, case_luck * user_luck)
+    return_factor = await get_global_return_factor(session)
+
+    if not is_free:
+        user.balance_stars -= bet_stars
+        _add_transaction(
+            session,
+            user,
+            amount=-bet_stars,
+            kind="case_bet",
+            label=f"Кейс «{case['title']}»",
+            reference=case["id"],
+        )
+
+    prize = _draw_prize(case, luck, return_factor)
+    # «Ничего» — проигрышный исход: ставка уже списана, больше ничего не начисляем.
+    is_nothing = prize.get("kind") == "nothing"
+    prize_stars = 0 if is_nothing else _ton_to_stars(prize["value"])
+
+    inventory_item = None
+    if not is_nothing:
+        # Приз именуем как в каталоге: запасной emoji не нужен, есть картинка.
+        inventory_item = InventoryItem(
+            user_id=user.id,
+            prize_name=prize["name"],
+            prize_value_stars=prize_stars,
+            prize_image_url=f"/prizes/{prize['image']}",
+            prize_emoji=None,
+        )
+        session.add(inventory_item)
+        await session.flush()
+
+        # Резервируем NFT-подарок в банке при выигрыше (если требуется).
+        # Подарок всё равно остаётся в инвентаре: если его сейчас нет в банке,
+        # игрок сможет продать его или дождаться пополнения стока.
+        if VAULT_RESERVE_REQUIRED:
+            catalog_gift = await session.scalar(
+                select(Gift).where(
+                    func.lower(Gift.name) == prize["name"].strip().lower()
                 )
-            session.add(inventory_item)
-            await session.flush()
-
-            # Резервируем NFT-подарок в банке при выигрыше (если требуется).
-            # Подарок всё равно остаётся в инвентаре: если его сейчас нет в банке,
-            # игрок сможет продать его или дождаться пополнения стока.
-            if VAULT_RESERVE_REQUIRED:
-                catalog_gift = await session.scalar(
-                    select(Gift).where(
-                        func.lower(Gift.name) == prize["name"].strip().lower()
-                    )
+            )
+            if catalog_gift and catalog_gift.is_nft:
+                vault_gift = await gift_vault.reserve_gift(
+                    session, user.id, prize["name"]
                 )
-                if catalog_gift and catalog_gift.is_nft:
-                    vault_gift = await gift_vault.reserve_gift(
-                        session, user.id, prize["name"]
+                if vault_gift is not None:
+                    await gift_vault.bind_gift_to_inventory(
+                        session, vault_gift, inventory_item.id
                     )
-                    if vault_gift is not None:
-                        await gift_vault.bind_gift_to_inventory(
-                            session, vault_gift, inventory_item.id
-                        )
 
-            live_feed.record_win(
-                session,
+        live_feed.record_win(
+            session,
+            user_id=user.id,
+            username=user.username,
+            kind="case",
+            item_name=prize["name"],
+            value_stars=prize_stars,
+            image_url=f"/prizes/{prize['image']}",
+        )
+
+    if is_free:
+        session.add(
+            FreeCaseOpen(
                 user_id=user.id,
-                username=user.username,
-                kind="case",
-                item_name=prize["name"],
-                value_stars=prize_stars,
-                image_url=f"/prizes/{prize['image']}",
+                case_id=case["id"],
+                day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             )
-
-        if is_free:
-            session.add(
-                FreeCaseOpen(
-                    user_id=user.id,
-                    case_id=case["id"],
-                    day=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-                )
-            )
+        )
 
     return {
         "case_id": case["id"],
