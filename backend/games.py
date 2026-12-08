@@ -330,6 +330,8 @@ async def open_case(
             )
         )
 
+    await session.commit()
+
     return {
         "case_id": case["id"],
         "case_title": case["title"],
