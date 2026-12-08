@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +31,9 @@ from telegram_auth import get_init_data, verify_telegram_id
 from wallet import _add_transaction, _cache_invalidate
 
 router = APIRouter(prefix="/api/admin")
+
+# Rate limiter для админ-эндпоинтов (по IP)
+limiter = Limiter(key_func=get_remote_address)
 
 CASE_LUCK_PREFIX = "case_luck:"
 
@@ -131,7 +136,9 @@ class AdminFlagRequest(BaseModel):
 
 
 @router.post("/users/{target_id}/admin")
+@limiter.limit("5/minute")
 async def set_admin_rights(
+    request: Request,
     target_id: int,
     req: AdminFlagRequest,
     telegram_id: int,
@@ -157,7 +164,9 @@ async def set_admin_rights(
 
 
 @router.post("/users/{target_id}/access")
+@limiter.limit("5/minute")
 async def set_user_access(
+    request: Request,
     target_id: int,
     req: AdminFlagRequest,
     telegram_id: int,
@@ -186,7 +195,9 @@ class LuckRequest(BaseModel):
 
 
 @router.post("/users/{target_id}/luck")
+@limiter.limit("5/minute")
 async def set_user_luck(
+    request: Request,
     target_id: int,
     req: LuckRequest,
     telegram_id: int,
@@ -207,7 +218,9 @@ class BalanceRequest(BaseModel):
 
 
 @router.post("/users/{target_id}/balance")
+@limiter.limit("5/minute")
 async def add_user_balance(
+    request: Request,
     target_id: int,
     req: BalanceRequest,
     telegram_id: int,
@@ -283,7 +296,9 @@ async def admin_vault(
 
 
 @router.post("/vault/run")
+@limiter.limit("5/minute")
 async def admin_vault_run(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -295,7 +310,9 @@ async def admin_vault_run(
 
 
 @router.post("/vault/sync")
+@limiter.limit("5/minute")
 async def admin_vault_sync(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -307,7 +324,9 @@ async def admin_vault_sync(
 
 
 @router.post("/vault/reconcile")
+@limiter.limit("5/minute")
 async def admin_vault_reconcile(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -319,7 +338,9 @@ async def admin_vault_reconcile(
 
 
 @router.post("/settings/global-return-factor")
+@limiter.limit("5/minute")
 async def set_global_return_factor(
+    request: Request,
     req: GlobalReturnFactorRequest,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
@@ -341,7 +362,9 @@ class CaseLuckRequest(BaseModel):
 
 
 @router.post("/cases/{case_id}/luck")
+@limiter.limit("5/minute")
 async def set_case_luck(
+    request: Request,
     case_id: str,
     req: CaseLuckRequest,
     telegram_id: int,

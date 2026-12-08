@@ -14,10 +14,12 @@ import secrets
 from datetime import datetime, timezone
 from math import comb
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from config import (
     MAX_LUCK, SELL_COEF, STARS_PER_TON, VAULT_RESERVE_REQUIRED,
@@ -51,6 +53,9 @@ from telegram_auth import get_init_data, verify_telegram_id, get_user_with_acces
 from wallet import _add_transaction, _user_by_telegram_id, stars_to_ton
 
 router = APIRouter(prefix="/api")
+
+# Rate limiter для критических эндпоинтов (по IP)
+limiter = Limiter(key_func=get_remote_address)
 
 TOTAL_WEIGHT = 10_000
 
@@ -214,7 +219,9 @@ class CaseOpenRequest(BaseModel):
 
 
 @router.post("/cases/open")
+@limiter.limit("30/minute")
 async def open_case(
+    request: Request,
     req: CaseOpenRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -480,7 +487,9 @@ async def my_battle(
 
 
 @router.post("/battles")
+@limiter.limit("10/minute")
 async def create_battle(
+    request: Request,
     req: BattleCreateRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -517,7 +526,9 @@ async def create_battle(
 
 
 @router.post("/battles/{battle_id}/join")
+@limiter.limit("10/minute")
 async def join_battle(
+    request: Request,
     battle_id: str,
     req: BattleJoinRequest,
     user: User = Depends(get_user_with_access),
@@ -689,7 +700,9 @@ class MinesStartRequest(BaseModel):
 
 
 @router.post("/mines/start")
+@limiter.limit("20/minute")
 async def start_mines(
+    request: Request,
     req: MinesStartRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -751,7 +764,9 @@ class MinesOpenRequest(MinesActionRequest):
 
 
 @router.post("/mines/open")
+@limiter.limit("60/minute")
 async def open_mine(
+    request: Request,
     req: MinesOpenRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -815,7 +830,9 @@ async def open_mine(
 
 
 @router.post("/mines/cashout")
+@limiter.limit("20/minute")
 async def cashout_mines(
+    request: Request,
     req: MinesActionRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -1083,7 +1100,9 @@ async def rocket_round(
 
 
 @router.post("/rocket/bet")
+@limiter.limit("30/minute")
 async def rocket_bet(
+    request: Request,
     req: RocketBetRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -1146,7 +1165,9 @@ async def rocket_bet(
 
 
 @router.post("/rocket/cashout")
+@limiter.limit("30/minute")
 async def rocket_cashout(
+    request: Request,
     req: RocketCashoutRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),

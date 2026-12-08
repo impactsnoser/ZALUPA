@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +54,9 @@ from telegram_auth import get_init_data, verify_telegram_id, get_user_with_acces
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
+
+# Rate limiter для критических эндпоинтов (по IP)
+limiter = Limiter(key_func=get_remote_address)
 
 WEBHOOK_PATH = "/telegram/webhook"
 
@@ -395,7 +400,9 @@ async def get_wallet(
 
 
 @router.post("/wallet/spend")
+@limiter.limit("30/minute")
 async def spend(
+    request: Request,
     req: SpendRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -423,7 +430,9 @@ async def spend(
 
 
 @router.post("/wallet/credit")
+@limiter.limit("30/minute")
 async def credit(
+    request: Request,
     req: CreditRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -689,7 +698,9 @@ def _ton_payment_dict(payment: Payment) -> dict:
 
 
 @router.post("/wallet/deposit/ton")
+@limiter.limit("10/minute")
 async def deposit_ton(
+    request: Request,
     req: TonDepositRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -724,7 +735,9 @@ async def deposit_ton(
 
 
 @router.post("/deposits")
+@limiter.limit("10/minute")
 async def create_tonconnect_deposit(
+    request: Request,
     req: TonConnectDepositRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -800,7 +813,9 @@ async def get_tonconnect_deposit(
 
 
 @router.post("/wallet/deposit/ton/check")
+@limiter.limit("30/minute")
 async def check_ton_deposit(
+    request: Request,
     req: TonCheckRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),

@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +17,7 @@ from sqlalchemy.orm import selectinload
 from urllib.parse import parse_qs
 
 from config import (
-    SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID,
+    CORS_ORIGINS, SELL_COEF, STARS_PER_TON, TELEGRAM_VAULT_OWNER_ID,
     VAULT_RESERVE_REQUIRED, VAULT_TRANSFER_STAR_LIMIT,
 )
 from craft_data import (
@@ -70,11 +73,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Gifts Mini App API", lifespan=lifespan)
 
+# Rate limiting: по IP, с Redis если есть, иначе in-memory
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 # Mini App может открываться из Telegram Web, native WebView, или прямого домена.
 # CORS не является авторизацией: изменения баланса и игры отдельно проверяют initData.
+# CORS_ORIGINS из config — список разрешённых доменов (или ["*"] для разработки).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=list(CORS_ORIGINS),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -336,7 +345,9 @@ async def get_inventory(
 
 
 @app.post("/api/inventory/sell-item")
+@limiter.limit("20/minute")
 async def sell_inventory_item(
+    request: Request,
     req: SellItemRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -386,7 +397,9 @@ async def sell_inventory_item(
 
 
 @app.post("/api/inventory/sell-all")
+@limiter.limit("5/minute")
 async def sell_all_inventory(
+    request: Request,
     req: SellAllRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -433,7 +446,9 @@ async def sell_all_inventory(
 
 
 @app.post("/api/inventory/withdraw-item")
+@limiter.limit("5/minute")
 async def withdraw_inventory_item(
+    request: Request,
     req: SellItemRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
@@ -613,6 +628,7 @@ async def get_withdrawals(
 
 
 @app.post("/api/upgrade")
+@limiter.limit("10/minute")
 async def upgrade(
     request: Request,
     user: User = Depends(get_user_with_access),
@@ -888,7 +904,9 @@ async def craft_quote(
 
 
 @app.post("/api/craft")
+@limiter.limit("10/minute")
 async def craft_inventory(
+    request: Request,
     req: CraftRequest,
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),

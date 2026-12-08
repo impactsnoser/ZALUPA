@@ -139,3 +139,10 @@ VAULT_SYNC_INTERVAL_SECONDS = max(60, _env_int("VAULT_SYNC_INTERVAL_SECONDS", 30
 # 1 = не выдавать NFT, если нет в банке (вернуть звёзды / другой приз).
 # 0 = выдавать из каталога, резервировать при выводе (старое поведение).
 VAULT_RESERVE_REQUIRED = _env_int("VAULT_RESERVE_REQUIRED", 1) == 1
+
+# CORS origins для продакшена. Разделять запятыми.
+# Пример: https://t.me/YourBot,https://yourdomain.com
+# Если не задано — используется ["*"] (только для разработки).
+CORS_ORIGINS = tuple(
+    o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
+) or ("*",)
