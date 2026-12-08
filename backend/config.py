@@ -36,7 +36,7 @@ WELCOME_STARS = max(0, _env_int("WELCOME_STARS", 0))
 REQUIRED_SUBSCRIPTION_CHANNELS = tuple(
     ch.strip().lstrip("@")
     for ch in os.getenv(
-        "REQUIRED_SUBSCRIPTION_CHANNELS", "qvizsorry,PresentKlein"
+        "REQUIRED_SUBSCRIPTION_CHANNELS", "qvizsorry,PresentKlein,ceonihilist"
     ).split(",")
     if ch.strip()
 )
