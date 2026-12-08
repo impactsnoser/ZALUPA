@@ -12,6 +12,7 @@ import DepositModal from "./modals/DepositModal";
 import AdminModal from "./modals/AdminModal";
 import InfoModal, { type Transaction } from "./modals/InfoModal";
 import BrandIntro from "./ui/BrandIntro";
+import AccessDenied from "./ui/AccessDenied";
 
 // Lazy load games — reduce initial bundle
 const UpgradeGame = lazy(() => import("./games/UpgradeGame"));
@@ -73,6 +74,7 @@ export default function App() {
   const [game, setGame] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   // Баланс хранится на сервере в звёздах, в интерфейсе показываем TON
   // по курсу starsPerTon. Это один и тот же баланс, а не две валюты.
   const [balance, setBalance] = useState(0);
@@ -124,14 +126,25 @@ export default function App() {
     try {
       const wallet = await api.getWallet(telegramId);
       applyWallet(wallet);
-    } catch {
+      setAccessDenied(false); // доступ есть — сбрасываем флаг
+    } catch (err) {
+      // 403 — доступ запрещён (не в белом списке)
+      if (err instanceof Error && err.message.includes("403")) {
+        setAccessDenied(true);
+        return;
+      }
       // Нового игрока ещё нет в базе — регистрируем и выдаём стартовый подарок.
       try {
         await api.register(telegramId, tgUser?.username ?? null);
         const wallet = await api.getWallet(telegramId);
         applyWallet(wallet);
-      } catch (err) {
-        setToast(err instanceof Error ? err.message : "Не удалось загрузить баланс");
+        setAccessDenied(false);
+      } catch (err2) {
+        if (err2 instanceof Error && err2.message.includes("403")) {
+          setAccessDenied(true);
+          return;
+        }
+        setToast(err2 instanceof Error ? err2.message : "Не удалось загрузить баланс");
       }
     }
   }, [applyWallet, tgUser?.username]);
@@ -215,6 +228,9 @@ export default function App() {
 
   return (
     <div className={`app${game ? " app--game" : ""}`}>
+      {accessDenied && (
+        <AccessDenied onRetry={refreshWallet} />
+      )}
       <BrandIntro />
       <div className="edge-glow" aria-hidden="true" />
       <header className="topbar">
