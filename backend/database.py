@@ -112,6 +112,8 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Множитель удачи для кейсов (1.0 = обычные шансы).
     luck_multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    # Доступ к боту (белый список). По умолчанию False — доступ закрыт.
+    has_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Реферальный код пользователя (уникальный, генерируется при регистрации).
     ref_code: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     # ID пользователя-пригласившего (для реферальной системы).

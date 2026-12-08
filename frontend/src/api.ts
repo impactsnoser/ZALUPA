@@ -249,6 +249,7 @@ export interface AdminUser {
   is_admin: boolean;
   is_root: boolean;
   luck_multiplier: number;
+  has_access: boolean;
 }
 
 export interface AdminCaseSetting {
@@ -662,6 +663,11 @@ export const api = {
   setAdminRights: (telegramId: number, targetId: number, enabled: boolean) =>
     request<{ ok: boolean; user: AdminUser }>(
       `/api/admin/users/${targetId}/admin?telegram_id=${telegramId}`,
+      { method: "POST", body: JSON.stringify({ enabled }) },
+    ),
+  setUserAccess: (telegramId: number, targetId: number, enabled: boolean) =>
+    request<{ ok: boolean; user: AdminUser }>(
+      `/api/admin/users/${targetId}/access?telegram_id=${telegramId}`,
       { method: "POST", body: JSON.stringify({ enabled }) },
     ),
   setUserLuck: (telegramId: number, targetId: number, luck: number) =>

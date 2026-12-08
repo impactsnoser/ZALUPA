@@ -42,7 +42,7 @@ from database import (
     init_db,
     seed_db,
 )
-from telegram_auth import get_init_data, verify_telegram_id
+from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
 import telegram_bot
 import gift_vault
 import gift_userbot
@@ -206,19 +206,14 @@ async def list_gifts(session: AsyncSession = Depends(get_session)):
 
 @app.get("/api/user/{telegram_id}")
 async def get_user(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
-
-    user = await session.scalar(
-        select(User)
-        .options(selectinload(User.inventory).selectinload(InventoryItem.gift))
-        .where(User.telegram_id == telegram_id)
-    )
-    if user is None:
-        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    # user уже проверен на доступ через get_user_with_access
+    # Нужно подгрузить инвентарь
+    await session.refresh(user, attribute_names=["inventory"])
+    for item in user.inventory:
+        await session.refresh(item, attribute_names=["gift"])
 
     nft_names = await _nft_gift_names(session)
     return {
@@ -324,16 +319,10 @@ class SellAllRequest(BaseModel):
 
 @app.get("/api/inventory/{telegram_id}")
 async def get_inventory(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Список предметов в инвентаре пользователя (подарки и призы из кейсов)."""
-    verify_telegram_id(telegram_id, init_data)
-    user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
-    if user is None:
-        raise HTTPException(status_code=404, detail="Пользователь не найден")
-
     items = (
         await session.scalars(
             select(InventoryItem)
@@ -349,14 +338,13 @@ async def get_inventory(
 @app.post("/api/inventory/sell-item")
 async def sell_inventory_item(
     req: SellItemRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Продать предмет из инвентаря за звёзды (по курсу SELL_COEF)."""
-    verify_telegram_id(req.telegram_id, init_data)
-
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        # Перезагружаем юзера с блокировкой
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         item = await session.scalar(
             select(InventoryItem)
             .options(selectinload(InventoryItem.gift))
@@ -388,7 +376,7 @@ async def sell_inventory_item(
             label=f"Продажа: {item_name}",
         )
 
-    _cache_invalidate(req.telegram_id)
+    _cache_invalidate(user.telegram_id)
     return {
         "sold_stars": sell_stars,
         "sold_ton": stars_to_ton(sell_stars),
@@ -400,14 +388,12 @@ async def sell_inventory_item(
 @app.post("/api/inventory/sell-all")
 async def sell_all_inventory(
     req: SellAllRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Продать весь инвентарь одной атомарной операцией."""
-    verify_telegram_id(req.telegram_id, init_data)
-
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         items = (
             await session.scalars(
                 select(InventoryItem)
@@ -436,7 +422,7 @@ async def sell_all_inventory(
             label=f"Продажа всего инвентаря ({len(items)} предметов)",
         )
 
-    _cache_invalidate(req.telegram_id)
+    _cache_invalidate(user.telegram_id)
     return {
         "sold_count": len(items),
         "sold_stars": sold_stars,
@@ -449,8 +435,8 @@ async def sell_all_inventory(
 @app.post("/api/inventory/withdraw-item")
 async def withdraw_inventory_item(
     req: SellItemRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Вывод настоящего подарка из банка в Telegram игрока.
 
@@ -458,8 +444,6 @@ async def withdraw_inventory_item(
     есть зарезервированный подарок — передаём сразу. Иначе предмет остаётся
     в инвентаре и уходит автоматически, когда банк пополнят (см. gift_vault).
     """
-    verify_telegram_id(req.telegram_id, init_data)
-
     if not gift_vault.vault_configured():
         raise HTTPException(
             status_code=503,
@@ -471,7 +455,7 @@ async def withdraw_inventory_item(
         )
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         item = await session.scalar(
             select(InventoryItem)
             .options(selectinload(InventoryItem.gift))
@@ -610,16 +594,10 @@ async def withdraw_inventory_item(
 
 @app.get("/api/inventory/withdrawals/{telegram_id}")
 async def get_withdrawals(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Статусы вывода игрока + готовность банка."""
-    verify_telegram_id(telegram_id, init_data)
-    user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
-    if user is None:
-        raise HTTPException(status_code=404, detail="Пользователь не найден")
-
     withdrawals = await gift_vault.user_withdrawals(session, user.id)
     # Дешёвые флаги: профиль опрашивает этот эндпоинт часто, а vault_status
     # ходит в Telegram за стоком.
@@ -637,8 +615,8 @@ async def get_withdrawals(
 @app.post("/api/upgrade")
 async def upgrade(
     request: Request,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     content_type = request.headers.get("content-type", "")
     try:
@@ -669,14 +647,14 @@ async def upgrade(
     if len(inventory_ids) > 6:
         raise HTTPException(status_code=422, detail="Выберите не более 6 подарков")
 
-    init_data = init_data or payload.get("init_data")
-    verify_telegram_id(req.telegram_id, init_data)
+    # telegram_id уже проверен в get_user_with_access
+    # req.telegram_id должен совпадать с user.telegram_id (проверено в зависимости)
 
     async with session.begin():
         # Блокировка пользователя сериализует параллельные апгрейды его предметов.
         user = await session.scalar(
             select(User)
-            .where(User.telegram_id == req.telegram_id)
+            .where(User.telegram_id == user.telegram_id)
             .with_for_update()
         )
         if user is None:
@@ -878,16 +856,14 @@ def _craft_gift(gift: dict, value_stars: int) -> dict:
 @app.post("/api/craft/quote")
 async def craft_quote(
     req: CraftRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Диапазон выпадения для набора предметов, без изменений в базе."""
-    verify_telegram_id(req.telegram_id, init_data)
 
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
 
-    user = await _user_by_telegram_id(session, req.telegram_id)
     items = await _craft_items(session, user, req.inventory_ids)
     total_stars = sum(_craft_item_value(item) for item in items)
     outcomes = craft_outcomes(total_stars)
@@ -914,8 +890,8 @@ async def craft_quote(
 @app.post("/api/craft")
 async def craft_inventory(
     req: CraftRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Переплавить 3–10 предметов в один подарок из каталога.
 
@@ -923,14 +899,12 @@ async def craft_inventory(
     выдаётся ближайшим по цене реальным подарком. Может выпасть как дороже
     ставки, так и дешевле. Всё считается на сервере.
     """
-    verify_telegram_id(req.telegram_id, init_data)
-
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
 
     async with session.begin():
         # Блокировка пользователя сериализует параллельные крафты.
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
 
         items = await _craft_items(session, user, req.inventory_ids)
         total_stars = sum(_craft_item_value(item) for item in items)

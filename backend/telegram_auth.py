@@ -18,7 +18,11 @@ import os
 import time
 from urllib.parse import parse_qsl
 
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database import User, get_session
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 ALLOW_DEV_AUTH = os.getenv(
@@ -108,3 +112,33 @@ def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
             detail="telegram_id не совпадает с подписью Telegram",
         )
     return authenticated_id
+
+
+async def get_user_with_access(
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+) -> User:
+    """Проверяет подпись Telegram И доступ пользователя (белый список).
+    
+    Админы (is_admin / ADMIN_IDS) проходят всегда.
+    """
+    verified_id = verify_telegram_id(telegram_id, init_data)
+    
+    user = await session.scalar(select(User).where(User.telegram_id == verified_id))
+    if user is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден. Нажмите /start в боте.")
+    
+    # Админы имеют доступ всегда
+    from config import ADMIN_IDS
+    if verified_id in ADMIN_IDS or (user.is_admin if user else False):
+        return user
+    
+    # Проверка белого списка
+    if not user.has_access:
+        raise HTTPException(
+            status_code=403,
+            detail="Доступ к боту ограничен. Обратитесь к администратору для получения доступа."
+        )
+    
+    return user

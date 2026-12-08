@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AdminCaseSetting, type AdminUser, type VaultStatus } from "../api";
+
+function accessLabel(hasAccess: boolean) {
+  return hasAccess ? "Доступ есть ✅" : "Доступ закрыт 🔒";
+}
 import { fmt } from "../lib/format";
 import Sheet from "../ui/Sheet";
 
@@ -124,6 +128,25 @@ export default function AdminModal({
       if (user.telegram_id === telegramId) onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось изменить права");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleAccess(user: AdminUser) {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.setUserAccess(telegramId, user.telegram_id, !user.has_access);
+      patchUser(result.user);
+      setNote(
+        `${user.username ? `@${user.username}` : user.telegram_id}: ${
+          result.user.has_access ? "доступ открыт" : "доступ закрыт"
+        }`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось изменить доступ");
     } finally {
       setBusy(false);
     }
@@ -388,6 +411,25 @@ export default function AdminModal({
                       }
                     >
                       {user.is_admin ? "Снять админку" : "Выдать админку"}
+                    </button>
+                  </div>
+
+                  <div className="admin-row">
+                    <span className="admin-label">Доступ к боту</span>
+                    <button
+                      type="button"
+                      className={`btn outline small ${user.has_access ? "good" : "bad"}`}
+                      onClick={() => void toggleAccess(user)}
+                      disabled={busy || user.is_root || (isSelf && user.has_access)}
+                      title={
+                        user.is_root
+                          ? "Владелец задан в ADMIN_IDS — доступ всегда есть"
+                          : isSelf && user.has_access
+                          ? "Нельзя закрыть доступ самому себе"
+                          : undefined
+                      }
+                    >
+                      {user.has_access ? "Закрыть доступ" : "Открыть доступ"}
                     </button>
                   </div>
 

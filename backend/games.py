@@ -47,7 +47,7 @@ from database import (
     get_session,
 )
 import gift_vault
-from telegram_auth import get_init_data, verify_telegram_id
+from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
 from wallet import _add_transaction, _user_by_telegram_id, stars_to_ton
 
 router = APIRouter(prefix="/api")
@@ -177,15 +177,10 @@ async def list_cases():
 
 @router.get("/free-case-status")
 async def free_case_status(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Какие бесплатные кейсы уже открыты сегодня (по UTC)."""
-    verify_telegram_id(telegram_id, init_data)
-    user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
-    if user is None:
-        return {"cases": {}}
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     rows = (
         await session.scalars(
@@ -199,17 +194,15 @@ async def free_case_status(
 
 @router.get("/case-subscriptions")
 async def case_subscriptions(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Статус подписки на обязательные каналы (для бесплатного кейса)."""
-    verify_telegram_id(telegram_id, init_data)
     channels = [
         {
             "username": ch,
             "url": f"https://t.me/{ch}",
-            "subscribed": await telegram_bot.is_subscribed(ch, telegram_id),
+            "subscribed": await telegram_bot.is_subscribed(ch, user.telegram_id),
         }
         for ch in REQUIRED_SUBSCRIPTION_CHANNELS
     ]
@@ -224,22 +217,21 @@ class CaseOpenRequest(BaseModel):
 @router.post("/cases/open")
 async def open_case(
     req: CaseOpenRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
     case = _case(req.case_id)
     is_free = bool(case.get("free") or case["price"] <= 0)
     bet_stars = 0 if is_free else _ton_to_stars(case["price"])
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
 
         # Бесплатный кейс требует подписки на все каналы проекта.
         if is_free:
             missing = [
                 ch for ch in REQUIRED_SUBSCRIPTION_CHANNELS
-                if not await telegram_bot.is_subscribed(ch, req.telegram_id)
+                if not await telegram_bot.is_subscribed(ch, user.telegram_id)
             ]
             if missing:
                 raise HTTPException(
@@ -445,16 +437,14 @@ async def battle_cases():
 
 @router.get("/battles/lobby")
 async def battle_lobby(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
     now = int(datetime.now(timezone.utc).timestamp())
     rooms = (await session.scalars(
         select(CaseBattle).where(
             CaseBattle.status == "waiting",
-            CaseBattle.creator_id != (await _user_by_telegram_id(session, telegram_id)).id,
+            CaseBattle.creator_id != user.id,
             CaseBattle.expires_at > now,
         ).order_by(CaseBattle.created_at.desc()).limit(30)
     )).all()
@@ -474,12 +464,9 @@ async def battle_lobby(
 
 @router.get("/battles/mine")
 async def my_battle(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
-    user = await _user_by_telegram_id(session, telegram_id)
     room = await session.scalar(
         select(CaseBattle).where(
             CaseBattle.creator_id == user.id,
@@ -488,22 +475,21 @@ async def my_battle(
     )
     if room is None:
         return {"battle": None}
-    return {"battle": await _battle_view(session, room, telegram_id)}
+    return {"battle": await _battle_view(session, room, user.telegram_id)}
 
 
 @router.post("/battles")
 async def create_battle(
     req: BattleCreateRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
     case = _case(req.case_id)
     if case.get("free") or case["price"] <= 0:
         raise HTTPException(status_code=400, detail="Бесплатный кейс нельзя использовать в битве")
     bet_stars = _ton_to_stars(case["price"])
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         pending = await session.scalar(select(CaseBattle).where(
             CaseBattle.creator_id == user.id, CaseBattle.status == "waiting"
         ).with_for_update())
@@ -525,7 +511,7 @@ async def create_battle(
         )
         session.add(battle)
         await session.flush()
-        view = await _battle_view(session, battle, req.telegram_id)
+        view = await _battle_view(session, battle, user.telegram_id)
     return view
 
 
@@ -533,15 +519,14 @@ async def create_battle(
 async def join_battle(
     battle_id: str,
     req: BattleJoinRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
             raise HTTPException(status_code=404, detail="Комната не найдена")
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         if battle.status != "waiting":
             raise HTTPException(status_code=409, detail="Комната уже занята или закрыта")
         if battle.creator_id == user.id:
@@ -552,7 +537,7 @@ async def join_battle(
                 owner.balance_stars += battle.bet_stars
                 _add_transaction(session, owner, amount=battle.bet_stars, kind="case_battle_refund", label="Возврат за незапущенную битву", reference=f"battle:{battle.id}")
             battle.status = "expired"
-            view = await _battle_view(session, battle, req.telegram_id)
+            view = await _battle_view(session, battle, user.telegram_id)
         else:
             owner = await session.scalar(select(User).where(User.id == battle.creator_id).with_for_update())
             if owner is None:
@@ -603,16 +588,13 @@ async def join_battle(
 @router.get("/battles/{battle_id}")
 async def get_battle(
     battle_id: str,
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
             raise HTTPException(status_code=404, detail="Комната не найдена")
-        user = await _user_by_telegram_id(session, telegram_id)
         if user.id not in (battle.creator_id, battle.opponent_id):
             raise HTTPException(status_code=403, detail="Это не твоя битва")
         if battle.status == "waiting" and battle.expires_at <= int(datetime.now(timezone.utc).timestamp()):
@@ -621,7 +603,7 @@ async def get_battle(
                 owner.balance_stars += battle.bet_stars
                 _add_transaction(session, owner, amount=battle.bet_stars, kind="case_battle_refund", label="Возврат за незапущенную битву", reference=f"battle:{battle.id}")
             battle.status = "expired"
-        view = await _battle_view(session, battle, telegram_id)
+        view = await _battle_view(session, battle, user.telegram_id)
     return view
 
 
@@ -629,21 +611,20 @@ async def get_battle(
 async def cancel_battle(
     battle_id: str,
     req: BattleJoinRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
             raise HTTPException(status_code=404, detail="Комната не найдена")
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         if battle.creator_id != user.id or battle.status != "waiting":
             raise HTTPException(status_code=409, detail="Эту битву нельзя отменить")
         user.balance_stars += battle.bet_stars
         _add_transaction(session, user, amount=battle.bet_stars, kind="case_battle_refund", label="Возврат за отменённую битву", reference=f"battle:{battle.id}")
         battle.status = "cancelled"
-        view = await _battle_view(session, battle, req.telegram_id)
+        view = await _battle_view(session, battle, user.telegram_id)
     return view
 
 
@@ -709,13 +690,11 @@ class MinesStartRequest(BaseModel):
 @router.post("/mines/start")
 async def start_mines(
     req: MinesStartRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         return_factor = await get_global_return_factor(session)
 
         # Незавершённая партия сгорает: нельзя копить активные игры.
@@ -773,13 +752,11 @@ class MinesOpenRequest(MinesActionRequest):
 @router.post("/mines/open")
 async def open_mine(
     req: MinesOpenRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         game = await session.scalar(
             select(MinesSession)
             .where(
@@ -839,13 +816,11 @@ async def open_mine(
 @router.post("/mines/cashout")
 async def cashout_mines(
     req: MinesActionRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         game = await session.scalar(
             select(MinesSession)
             .where(
@@ -1053,17 +1028,15 @@ class RocketCashoutRequest(BaseModel):
 
 @router.get("/rocket/round")
 async def rocket_round(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Текущий раунд: стадия, множитель, ставки всех игроков и ваша ставка."""
-    verify_telegram_id(telegram_id, init_data)
 
     round_id = await _advance_round_state_tx(session)
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         round_ = await session.get(RocketRound, round_id)
         if round_ is None:
             raise HTTPException(status_code=500, detail="Раунд не найден")
@@ -1111,16 +1084,15 @@ async def rocket_round(
 @router.post("/rocket/bet")
 async def rocket_bet(
     req: RocketBetRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Сделать ставку в текущем раунде (до начала полёта)."""
-    verify_telegram_id(req.telegram_id, init_data)
 
     round_id = await _advance_round_state_tx(session)
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         round_ = await session.get(RocketRound, round_id)
         if round_ is None:
             raise HTTPException(status_code=500, detail="Раунд не найден")
@@ -1175,16 +1147,15 @@ async def rocket_bet(
 @router.post("/rocket/cashout")
 async def rocket_cashout(
     req: RocketCashoutRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Забрать выигрыш по текущему множителю (во время полёта)."""
-    verify_telegram_id(req.telegram_id, init_data)
 
     round_id = await _advance_round_state_tx(session)
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         round_ = await session.get(RocketRound, round_id)
         if round_ is None:
             raise HTTPException(status_code=500, detail="Раунд не найден")

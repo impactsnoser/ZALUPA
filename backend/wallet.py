@@ -47,7 +47,7 @@ from database import (
     WalletTransaction,
     get_session,
 )
-from telegram_auth import get_init_data, verify_telegram_id
+from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
 
 log = logging.getLogger(__name__)
 
@@ -293,12 +293,9 @@ async def _find_ton_transfer(
 
 @router.get("/wallet/{telegram_id}")
 async def get_wallet(
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
-    user = await _user_by_telegram_id(session, telegram_id)
 
     # Кэш: отдаём из памяти, если свежее 2 сек
     cached = _cache_get(user.id)
@@ -400,14 +397,13 @@ async def get_wallet(
 @router.post("/wallet/spend")
 async def spend(
     req: SpendRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Списывает ставку с баланса (для клиентских игр)."""
-    verify_telegram_id(req.telegram_id, init_data)
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         if user.balance_stars < req.amount_stars:
             raise HTTPException(status_code=400, detail="Недостаточно средств")
         user.balance_stars -= req.amount_stars
@@ -419,7 +415,7 @@ async def spend(
             label=req.label,
         )
 
-    _cache_invalidate(req.telegram_id)
+    _cache_invalidate(user.telegram_id)
     return {
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
@@ -429,14 +425,13 @@ async def spend(
 @router.post("/wallet/credit")
 async def credit(
     req: CreditRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Зачисляет выигрыш на баланс (для клиентских игр)."""
-    verify_telegram_id(req.telegram_id, init_data)
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id, lock=True)
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         user.balance_stars += req.amount_stars
         _add_transaction(
             session,
@@ -446,7 +441,7 @@ async def credit(
             label=req.label,
         )
 
-    _cache_invalidate(req.telegram_id)
+    _cache_invalidate(user.telegram_id)
     return {
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
@@ -459,11 +454,9 @@ async def credit(
 @router.post("/wallet/deposit/stars")
 async def deposit_stars(
     req: StarsDepositRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     if not TELEGRAM_BOT_TOKEN:
         raise HTTPException(
             status_code=503,
@@ -471,7 +464,7 @@ async def deposit_stars(
         )
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id)
+        user = await _user_by_telegram_id(session, user.telegram_id)
         payment = Payment(
             user_id=user.id,
             provider="stars",
@@ -698,11 +691,9 @@ def _ton_payment_dict(payment: Payment) -> dict:
 @router.post("/wallet/deposit/ton")
 async def deposit_ton(
     req: TonDepositRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     if not TON_DEPOSIT_ADDRESS:
         raise HTTPException(
             status_code=503,
@@ -716,7 +707,7 @@ async def deposit_ton(
     amount_stars = max(1, int(round(req.ton * STARS_PER_TON)))
 
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id)
+        user = await _user_by_telegram_id(session, user.telegram_id)
         payment = Payment(
             user_id=user.id,
             provider="ton",
@@ -735,18 +726,17 @@ async def deposit_ton(
 @router.post("/deposits")
 async def create_tonconnect_deposit(
     req: TonConnectDepositRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
     """Create a TON transfer request for TON Connect; auth is bound to signed initData."""
-    verify_telegram_id(req.telegram_id, init_data)
     if not TON_DEPOSIT_ADDRESS:
         raise HTTPException(status_code=503, detail="TON_DEPOSIT_ADDRESS не настроен")
     amount_nano = int(round(req.amount * 1_000_000_000))
     amount_stars = max(1, int(round(req.amount * STARS_PER_TON)))
     deposit_id = f"nx{secrets.token_hex(12)}"
     async with session.begin():
-        user = await _user_by_telegram_id(session, req.telegram_id)
+        user = await _user_by_telegram_id(session, user.telegram_id)
         payment = Payment(
             user_id=user.id,
             provider="ton",
@@ -777,23 +767,21 @@ async def create_tonconnect_deposit(
 @router.get("/deposits/{deposit_id}")
 async def get_tonconnect_deposit(
     deposit_id: str,
-    telegram_id: int,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(telegram_id, init_data)
     try:
         payment_id = int(deposit_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Депозит не найден") from exc
     payment = await session.scalar(select(Payment).where(
         Payment.id == payment_id, Payment.provider == "ton",
-        Payment.user_id.in_(select(User.id).where(User.telegram_id == telegram_id)),
+        Payment.user_id == user.id,
     ))
     if payment is None:
         raise HTTPException(status_code=404, detail="Депозит не найден")
     if payment.status == "paid":
-        return {"status": "credited", "balance_stars": (await _user_by_telegram_id(session, telegram_id)).balance_stars}
+        return {"status": "credited", "balance_stars": user.balance_stars}
     if payment.status == "pending" and _is_expired(payment):
         payment.status = "expired"
         await session.commit()
@@ -807,7 +795,6 @@ async def get_tonconnect_deposit(
         if payment and payment.status == "pending":
             await _credit_payment(session, payment, transfer["hash"])
             await session.commit()
-        user = await _user_by_telegram_id(session, telegram_id)
         return {"status": "credited", "balance_stars": user.balance_stars}
     return {"status": "pending"}
 
@@ -815,24 +802,18 @@ async def get_tonconnect_deposit(
 @router.post("/wallet/deposit/ton/check")
 async def check_ton_deposit(
     req: TonCheckRequest,
+    user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
-    init_data: str | None = Depends(get_init_data),
 ):
-    verify_telegram_id(req.telegram_id, init_data)
-
     payment = await session.scalar(
         select(Payment).where(
             Payment.id == req.payment_id,
             Payment.provider == "ton",
-            Payment.user_id.in_(
-                select(User.id).where(User.telegram_id == req.telegram_id)
-            ),
+            Payment.user_id == user.id,
         )
     )
     if payment is None:
         raise HTTPException(status_code=404, detail="Счёт не найден")
-
-    user = await _user_by_telegram_id(session, req.telegram_id)
     if payment.status == "paid":
         return {
             "status": "paid",

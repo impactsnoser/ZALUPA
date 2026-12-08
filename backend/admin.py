@@ -51,6 +51,7 @@ def _user_dict(user: User) -> dict:
         "is_admin": bool(user.is_admin),
         "is_root": is_root_admin(user.telegram_id),
         "luck_multiplier": round(float(user.luck_multiplier or 1.0), 2),
+        "has_access": bool(user.has_access),
     }
 
 
@@ -151,6 +152,31 @@ async def set_admin_rights(
             raise HTTPException(status_code=400, detail="Нельзя снять админку с себя")
 
     target.is_admin = req.enabled
+    await session.commit()
+    return {"ok": True, "user": _user_dict(target)}
+
+
+@router.post("/users/{target_id}/access")
+async def set_user_access(
+    target_id: int,
+    req: AdminFlagRequest,
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Выдать или снять доступ к боту (белый список). Владельцев из ADMIN_IDS менять нельзя."""
+    admin = await _load_admin(session, telegram_id, init_data)
+    target = await _load_target(session, target_id)
+
+    if is_root_admin(target.telegram_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Этот аккаунт задан в ADMIN_IDS — доступ всегда есть.",
+        )
+    if admin is not None and admin.id == target.id:
+        raise HTTPException(status_code=400, detail="Нельзя изменить свой доступ")
+
+    target.has_access = req.enabled
     await session.commit()
     return {"ok": True, "user": _user_dict(target)}
 
