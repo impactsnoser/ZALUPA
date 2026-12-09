@@ -4,10 +4,10 @@
 
 Мини-апп Telegram (WebApp) для кейсов и мини-игр. Бренд: **PresentKlein** (ранее NEXORA — везде заменено).
 
-- **Корень:** `/home/payments/Projects/ZALUPA`
+- **Корень:** `C:\Deploy\ZALUPA` (Windows; ранее Linux — `/home/payments/Projects/ZALUPA`)
 - **Git:** `https://github.com/impactsnoser/ZALUPA.git`, ветка `main`
 - **Бот:** `t.me/PresentKleinbot`
-- **Обязательные каналы:** `t.me/qvizsorry`, `t.me/PresentKlein`
+- **Обязательные каналы:** `t.me/qvizsorry`, `t.me/PresentKlein`, `t.me/ceonihilist`
 - **Язык интерфейса:** русский
 - **Валюта:** внутренняя — звёзды (целые), отображение и цены — TON. Курс `STARS_PER_TON` (по умолчанию 100). Один баланс, не две валюты.
 
@@ -67,7 +67,7 @@ ZALUPA/
 3. **Вся случайность и начисления — на сервере.** Клиент шлёт только действие (`caseId`, `betStars`). Клиентский `drawPrize` — только демо для анимации.
 4. **Никогда не доверять `telegram_id` из тела запроса** — всегда `verify_telegram_id(id, init_data)` с проверкой подписи.
 5. **Порядок кейсов:** бесплатные первыми, дальше строго по возрастанию цены (обеспечивается порядком в `CASES`).
-6. **Бесплатные кейсы** (`free: true`, цена 0): требуют подписки на `@qvizsorry` и `@PresentKlein` + лимит один раз в сутки (UTC, таблица `FreeCaseOpen`).
+6. **Бесплатные кейсы** (`free: true`, цена 0): требуют подписки на `@qvizsorry`, `@PresentKlein` и `@ceonihilist` + лимит один раз в сутки (UTC, таблица `FreeCaseOpen`).
 7. **Бот не может передавать NFT через Bot API.** Для этого используется userbot (Telethon/MTProto) в `gift_vault.py` / `gift_userbot.py`. Если подарка нет в банке — он всё равно остаётся в инвентаре, позже уйдёт через очередь.
 8. **RTP:** кейсы ~65–75% (Легендарный 92%, Бедный шейх 44%), ракетка `ROCKET_RTP=0.65`, мины 0.95. Глобальный `return_factor` (admin) дополнительно снижает выплаты. Экономику в минус не уводить.
 9. **Никаких `⭐` в UI** — только TON (происходит в бэкенде из звёзд).
@@ -106,7 +106,7 @@ TELEGRAM_WEBHOOK_SECRET
 PUBLIC_BASE_URL
 STARS_PER_TON=100
 ADMIN_IDS
-REQUIRED_SUBSCRIPTION_CHANNELS=qvizsorry,PresentKlein
+REQUIRED_SUBSCRIPTION_CHANNELS=qvizsorry,PresentKlein,ceonihilist
 TELEGRAM_VAULT_OWNER_ID
 TELEGRAM_API_ID / TELEGRAM_API_HASH / TELEGRAM_USER_SESSION   # userbot (MTProto)
 TON_DEPOSIT_ADDRESS / TONCENTER_BASE / TONCENTER_API_KEY
@@ -147,4 +147,4 @@ Dev-сервер уже запущен на `$PORT` (по умолчанию 844
 - **Добавить кейс** → добавить в оба каталога и сохранить порядок (free → ascending price).
 - **Изменить RTP ракетки** → `ROCKET_RTP` в `backend/games.py` (клиентскую кривую менять не нужно).
 - **Сбросить статистику перед релизом** → SQL в консоли БД: `DELETE FROM wallet_transactions; DELETE FROM inventory; ... DELETE FROM users;` (сохранить `gifts` и `app_settings`) или `python -m backend.manage reset-users`.
-- **Подключить банк подарков** → переменные userbot в Railway + `python backend/userbot_login.py` один раз, сессию в `TELEGRAM_USER_SESSION`. Бот должен быть участником/админом обоих обязательных каналов для проверки подписки.
+- **Подключить банк подарков** → переменные userbot в Railway + `python backend/userbot_login.py` один раз, сессию в `TELEGRAM_USER_SESSION`. Бот должен быть участником/админом всех обязательных каналов для проверки подписки.
