@@ -176,13 +176,18 @@ async def get_user_with_access(
     # Админы имеют доступ всегда
     from config import ADMIN_IDS
     if verified_id in ADMIN_IDS or (user.is_admin if user else False):
+        # Завершаем read-транзакцию зависимости: сессия уже в транзакции после
+        # SELECT выше, и хендлеры с собственным session.begin() иначе падают
+        # с InvalidRequestError ("A transaction is already begun") -> 500.
+        await session.commit()
         return user
-    
+
     # Проверка белого списка
     if not user.has_access:
         raise HTTPException(
             status_code=403,
             detail="Доступ к боту ограничен. Обратитесь к администратору для получения доступа."
         )
-    
+
+    await session.commit()
     return user

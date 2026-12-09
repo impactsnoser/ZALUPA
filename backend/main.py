@@ -354,39 +354,41 @@ async def sell_inventory_item(
     session: AsyncSession = Depends(get_session),
 ):
     """Продать предмет из инвентаря за звёзды (по курсу SELL_COEF)."""
-    async with session.begin():
-        # Перезагружаем юзера с блокировкой
-        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
-        item = await session.scalar(
-            select(InventoryItem)
-            .options(selectinload(InventoryItem.gift))
-            .where(
-                InventoryItem.id == req.inventory_id,
-                InventoryItem.user_id == user.id,
-            )
+    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # вложенный begin() падал с InvalidRequestError, коммитим явно.
+    # Перезагружаем юзера с блокировкой
+    user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    item = await session.scalar(
+        select(InventoryItem)
+        .options(selectinload(InventoryItem.gift))
+        .where(
+            InventoryItem.id == req.inventory_id,
+            InventoryItem.user_id == user.id,
         )
-        if item is None:
-            raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
 
-        value = 0
-        if item.gift is not None:
-            value = item.gift.price_stars
-        elif item.prize_value_stars is not None:
-            value = item.prize_value_stars
+    value = 0
+    if item.gift is not None:
+        value = item.gift.price_stars
+    elif item.prize_value_stars is not None:
+        value = item.prize_value_stars
 
-        sell_stars = max(1, int(round(value * SELL_COEF)))
-        item_name = item.prize_name or (item.gift.name if item.gift else "Предмет")
-        await session.execute(
-            delete(InventoryItem).where(InventoryItem.id == req.inventory_id)
-        )
-        user.balance_stars += sell_stars
-        _add_transaction(
-            session,
-            user,
-            amount=sell_stars,
-            kind="inventory_sell",
-            label=f"Продажа: {item_name}",
-        )
+    sell_stars = max(1, int(round(value * SELL_COEF)))
+    item_name = item.prize_name or (item.gift.name if item.gift else "Предмет")
+    await session.execute(
+        delete(InventoryItem).where(InventoryItem.id == req.inventory_id)
+    )
+    user.balance_stars += sell_stars
+    _add_transaction(
+        session,
+        user,
+        amount=sell_stars,
+        kind="inventory_sell",
+        label=f"Продажа: {item_name}",
+    )
+    await session.commit()
 
     _cache_invalidate(user.telegram_id)
     return {
@@ -406,35 +408,37 @@ async def sell_all_inventory(
     session: AsyncSession = Depends(get_session),
 ):
     """Продать весь инвентарь одной атомарной операцией."""
-    async with session.begin():
-        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
-        items = (
-            await session.scalars(
-                select(InventoryItem)
-                .options(selectinload(InventoryItem.gift))
-                .where(InventoryItem.user_id == user.id)
-                .with_for_update()
-            )
-        ).all()
-        if not items:
-            raise HTTPException(status_code=400, detail="Инвентарь уже пуст")
-
-        sold_stars = 0
-        for item in items:
-            value = item.gift.price_stars if item.gift is not None else (item.prize_value_stars or 0)
-            sold_stars += max(1, int(round(value * SELL_COEF)))
-
-        await session.execute(
-            delete(InventoryItem).where(InventoryItem.user_id == user.id)
+    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # вложенный begin() падал с InvalidRequestError, коммитим явно.
+    user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    items = (
+        await session.scalars(
+            select(InventoryItem)
+            .options(selectinload(InventoryItem.gift))
+            .where(InventoryItem.user_id == user.id)
+            .with_for_update()
         )
-        user.balance_stars += sold_stars
-        _add_transaction(
-            session,
-            user,
-            amount=sold_stars,
-            kind="inventory_sell",
-            label=f"Продажа всего инвентаря ({len(items)} предметов)",
-        )
+    ).all()
+    if not items:
+        raise HTTPException(status_code=400, detail="Инвентарь уже пуст")
+
+    sold_stars = 0
+    for item in items:
+        value = item.gift.price_stars if item.gift is not None else (item.prize_value_stars or 0)
+        sold_stars += max(1, int(round(value * SELL_COEF)))
+
+    await session.execute(
+        delete(InventoryItem).where(InventoryItem.user_id == user.id)
+    )
+    user.balance_stars += sold_stars
+    _add_transaction(
+        session,
+        user,
+        amount=sold_stars,
+        kind="inventory_sell",
+        label=f"Продажа всего инвентаря ({len(items)} предметов)",
+    )
+    await session.commit()
 
     _cache_invalidate(user.telegram_id)
     return {
@@ -470,112 +474,114 @@ async def withdraw_inventory_item(
             ),
         )
 
-    async with session.begin():
-        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
-        item = await session.scalar(
-            select(InventoryItem)
-            .options(selectinload(InventoryItem.gift))
-            .where(
-                InventoryItem.id == req.inventory_id,
-                InventoryItem.user_id == user.id,
-            )
-            .with_for_update()
+    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # вложенный begin() падал с InvalidRequestError, коммитим явно.
+    user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    item = await session.scalar(
+        select(InventoryItem)
+        .options(selectinload(InventoryItem.gift))
+        .where(
+            InventoryItem.id == req.inventory_id,
+            InventoryItem.user_id == user.id,
         )
-        if item is None:
-            raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
+        .with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
 
-        backend_name, _connection = await gift_vault.backend(session)
-        if backend_name is None:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Банк подарков не подключён. Задайте TELEGRAM_API_ID, "
-                    "TELEGRAM_API_HASH и TELEGRAM_USER_SESSION (userbot) "
-                    "или подключите аккаунт в Telegram Business."
-                ),
+    backend_name, _connection = await gift_vault.backend(session)
+    if backend_name is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Банк подарков не подключён. Задайте TELEGRAM_API_ID, "
+                "TELEGRAM_API_HASH и TELEGRAM_USER_SESSION (userbot) "
+                "или подключите аккаунт в Telegram Business."
+            ),
+        )
+
+    if backend_name == "userbot" and not (user.username or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Для автоматической выдачи нужен @username в Telegram. "
+                "Задайте его в настройках профиля и попробуйте снова."
+            ),
+        )
+
+    gift_name = item.prize_name or (item.gift.name if item.gift else "")
+    if not gift_name:
+        raise HTTPException(status_code=400, detail="Нечем заполнять вывод")
+
+    item_gift = item.gift
+    if item_gift is None and item.prize_name:
+        item_gift = await session.scalar(
+            select(Gift).where(
+                func.lower(Gift.name) == item.prize_name.strip().lower()
             )
+        )
+    if not (item_gift and item_gift.is_nft):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Вывести можно только коллекционные (NFT) подарки. "
+                "Обычный подарок можно продать за звёзды."
+            ),
+        )
 
-        if backend_name == "userbot" and not (user.username or "").strip():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Для автоматической выдачи нужен @username в Telegram. "
-                    "Задайте его в настройках профиля и попробуйте снова."
-                ),
-            )
-
-        gift_name = item.prize_name or (item.gift.name if item.gift else "")
-        if not gift_name:
-            raise HTTPException(status_code=400, detail="Нечем заполнять вывод")
-
-        item_gift = item.gift
-        if item_gift is None and item.prize_name:
-            item_gift = await session.scalar(
-                select(Gift).where(
-                    func.lower(Gift.name) == item.prize_name.strip().lower()
-                )
-            )
-        if not (item_gift and item_gift.is_nft):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Вывести можно только коллекционные (NFT) подарки. "
-                    "Обычный подарок можно продать за звёзды."
-                ),
-            )
-
-        # Найти уже зарезервированный подарок или зарезервировать сейчас.
-        vault_gift = await gift_vault.get_reserved_for_item(session, item.id)
+    # Найти уже зарезервированный подарок или зарезервировать сейчас.
+    vault_gift = await gift_vault.get_reserved_for_item(session, item.id)
+    if vault_gift is None:
+        vault_gift = await gift_vault.reserve_gift(session, user.id, gift_name)
         if vault_gift is None:
-            vault_gift = await gift_vault.reserve_gift(session, user.id, gift_name)
-            if vault_gift is None:
-                # Понятная причина отсутствия подарка в банке.
-                now = datetime.now(timezone.utc)
-                candidates = (
-                    await session.scalars(
-                        select(VaultGift).where(
-                            VaultGift.status == gift_vault.VAULT_AVAILABLE,
-                            func.lower(VaultGift.base_name)
-                            == gift_name.strip().casefold(),
-                        )
+            # Понятная причина отсутствия подарка в банке.
+            now = datetime.now(timezone.utc)
+            candidates = (
+                await session.scalars(
+                    select(VaultGift).where(
+                        VaultGift.status == gift_vault.VAULT_AVAILABLE,
+                        func.lower(VaultGift.base_name)
+                        == gift_name.strip().casefold(),
                     )
-                ).all()
-                block_reason = None
-                for cand in candidates:
-                    if not cand.can_be_transferred:
-                        block_reason = (
-                            "Этот подарок нельзя передать: ограничение Telegram."
-                        )
-                        break
-                    if cand.next_transfer_date and cand.next_transfer_date > now:
-                        block_reason = (
-                            f"Подарок можно передать после "
-                            f"{cand.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
-                        )
-                        break
-                    if int(cand.transfer_star_count or 0) > VAULT_TRANSFER_STAR_LIMIT:
-                        block_reason = (
-                            f"Передача стоит {cand.transfer_star_count} Stars. "
-                            f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}."
-                        )
-                        break
-                if block_reason:
-                    raise HTTPException(status_code=400, detail=block_reason)
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "Этот подарок пока нет в банке. "
-                        "Ожидайте пополнения стока — заявка уйдёт автоматически."
-                    ),
                 )
-            await gift_vault.bind_gift_to_inventory(session, vault_gift, item.id)
+            ).all()
+            block_reason = None
+            for cand in candidates:
+                if not cand.can_be_transferred:
+                    block_reason = (
+                        "Этот подарок нельзя передать: ограничение Telegram."
+                    )
+                    break
+                if cand.next_transfer_date and cand.next_transfer_date > now:
+                    block_reason = (
+                        f"Подарок можно передать после "
+                        f"{cand.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
+                    )
+                    break
+                if int(cand.transfer_star_count or 0) > VAULT_TRANSFER_STAR_LIMIT:
+                    block_reason = (
+                        f"Передача стоит {cand.transfer_star_count} Stars. "
+                        f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}."
+                    )
+                    break
+            if block_reason:
+                raise HTTPException(status_code=400, detail=block_reason)
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Этот подарок пока нет в банке. "
+                    "Ожидайте пополнения стока — заявка уйдёт автоматически."
+                ),
+            )
+        await gift_vault.bind_gift_to_inventory(session, vault_gift, item.id)
 
-        withdrawal = await gift_vault.enqueue(
-            session, item, user.id, gift_name,
-            vault_gift_id=vault_gift.id,
-        )
-        withdrawal_id = withdrawal.id
-        status = withdrawal.status
+    withdrawal = await gift_vault.enqueue(
+        session, item, user.id, gift_name,
+        vault_gift_id=vault_gift.id,
+    )
+    withdrawal_id = withdrawal.id
+    status = withdrawal.status
+    await session.commit()
 
     # Пробуем передать сразу, чтобы игрок не ждал следующего прохода воркера.
     outcome = await gift_vault.process_one(withdrawal_id)
