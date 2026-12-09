@@ -265,12 +265,12 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
         </div>
       </div>
 
-      <div className="upg-ton-bet" style={{ display: "grid", gap: "6px", padding: "10px 14px", borderRadius: "14px", background: "rgba(255,255,255,0.03)", border: "1px solid var(--line)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--snow-dim)" }}>
+      <div className="upg-ton-bet">
+        <div className="upg-ton-bet-head">
           <span>Добавить ставку из баланса TON</span>
           <span>Баланс: {user ? fmt(user.balance_ton ?? 0) : "0"} TON</span>
         </div>
-        <div style={{ display: "flex", gap: "6px" }}>
+        <div className="upg-ton-bet-row">
           <input
             type="number"
             step="0.01"
@@ -279,12 +279,12 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
             value={betTon}
             onChange={(e) => setBetTon(e.target.value)}
             disabled={rolling}
-            style={{ flex: 1, padding: "6px 10px", borderRadius: "8px", background: "rgba(0,0,0,0.3)", border: "1px solid var(--line)", color: "#fff", fontSize: "13px" }}
+            className="upg-ton-bet-input"
           />
-          <button type="button" className="btn secondary" onClick={() => setBetTon("0.1")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+0.1</button>
-          <button type="button" className="btn secondary" onClick={() => setBetTon("0.5")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+0.5</button>
-          <button type="button" className="btn secondary" onClick={() => setBetTon("1")} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>+1</button>
-          <button type="button" className="btn secondary" onClick={() => user && setBetTon(String(user.balance_ton))} disabled={rolling} style={{ padding: "4px 8px", fontSize: "11px", minHeight: "32px" }}>Max</button>
+          <button type="button" className="btn secondary upg-ton-chip" onClick={() => setBetTon("0.1")} disabled={rolling}>+0.1</button>
+          <button type="button" className="btn secondary upg-ton-chip" onClick={() => setBetTon("0.5")} disabled={rolling}>+0.5</button>
+          <button type="button" className="btn secondary upg-ton-chip" onClick={() => setBetTon("1")} disabled={rolling}>+1</button>
+          <button type="button" className="btn secondary upg-ton-chip" onClick={() => user && setBetTon(String(user.balance_ton))} disabled={rolling}>Max</button>
         </div>
       </div>
 
