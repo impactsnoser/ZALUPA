@@ -144,3 +144,8 @@
 *.stl                filter=lfs diff=lfs merge=lfs -text
 *.nc                 filter=lfs diff=lfs merge=lfs -text
 *.mat                filter=lfs diff=lfs merge=lfs -text
+
+# Rocket animation GIFs ship as plain blobs via Vite imports: the Railway build
+# does not hydrate LFS, so pointer files would reach production instead of GIFs.
+src/assets/rocket-flight.gif -filter -diff -merge -text
+src/assets/rocket-crash.gif -filter -diff -merge -text
