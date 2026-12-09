@@ -102,7 +102,7 @@ function drawRocket(ctx: CanvasRenderingContext2D, time: number, crashed: boolea
   ctx.closePath();
   ctx.fill();
 
-  // Плавники за кабиной — белые/серебристые.
+  // Плавники — белые/серебристые.
   const fin = ctx.createLinearGradient(0, -27, 0, 12);
   fin.addColorStop(0, "#f0f0f0");
   fin.addColorStop(0.42, "#c0c0c0");
@@ -120,22 +120,6 @@ function drawRocket(ctx: CanvasRenderingContext2D, time: number, crashed: boolea
   ctx.quadraticCurveTo(-44, 10, -34, -1);
   ctx.closePath();
   ctx.fill();
-
-  // Иллюминатор — белый/прозрачный, без мишки.
-  ctx.save();
-  ctx.shadowColor = "rgba(255, 255, 255, 0.6)";
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
-  ctx.beginPath();
-  ctx.ellipse(-4, -22, 22, 21, -0.12, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-  // Медведь убран — не рисуем pilot.
-  ctx.strokeStyle = "rgba(220, 220, 220, 0.9)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(-4, -22, 22, 21, -0.12, Math.PI * 1.04, Math.PI * 1.92);
-  ctx.stroke();
 
   // Белый корпус ракеты.
   const body = ctx.createLinearGradient(0, -20, 0, 18);
@@ -182,12 +166,6 @@ function drawRocket(ctx: CanvasRenderingContext2D, time: number, crashed: boolea
   ctx.fillStyle = "#203fa8";
   ctx.fill();
 
-  // Кабина проходит поверх корпуса, удерживая пилота внутри ракеты.
-  ctx.strokeStyle = "rgba(208, 249, 255, 0.88)";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.ellipse(-4, -22, 22, 21, -0.12, Math.PI * 1.04, Math.PI * 1.92);
-  ctx.stroke();
   ctx.restore();
 }
 /**
