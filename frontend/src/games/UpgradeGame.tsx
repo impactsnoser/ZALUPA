@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, MARGIN, type Gift, type UpgradeResult, type UserProfile } from "../api";
+import { api, type Gift, type UpgradeResult, type UserProfile } from "../api";
 import { GIFTS } from "../data/gifts";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
@@ -119,12 +119,15 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const firstFromItem = fromItems[0] ?? null;
   const toGift = (fromItems.length > 0 || betStars > 0) && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
   const mysteryTargets = gifts.filter((gift) => gift.is_nft);
+  // На экране показываем номинальный шанс = ставка / цель (ровно 2x = 50%).
+  // Фактический бросок на бэкенде дополнительно умножается на маржу и
+  // глобальный returnFactor — это сознательный выбор владельца проекта.
   const mysteryPreview = mysteryTargets.length > 0
-    ? mysteryTargets.reduce((sum, gift) => sum + Math.min(1, (fromValue / gift.price_stars) * MARGIN), 0) / mysteryTargets.length
+    ? mysteryTargets.reduce((sum, gift) => sum + Math.min(1, fromValue / gift.price_stars), 0) / mysteryTargets.length
     : 0;
   const preview = mode === "mystery"
     ? mysteryPreview
-    : (fromItems.length > 0 || betStars > 0) && toGift ? (fromValue / toGift.price_stars) * MARGIN : 0;
+    : (fromItems.length > 0 || betStars > 0) && toGift ? fromValue / toGift.price_stars : 0;
   const chance = preview;
   const pct = chance * 100;
   const rolling = state === "rolling";
