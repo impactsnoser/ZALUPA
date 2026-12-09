@@ -114,13 +114,14 @@ def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
     return authenticated_id
 
 
-async def _telegram_id_from_body(request: Request):
-    """Достаёт telegram_id из тела запроса (JSON или form).
+async def _body_value(request: Request, field: str):
+    """Достаёт поле из тела запроса (JSON или form).
 
-    Нужно для старых POST-вызовов фронтенда, которые шлют telegram_id
-    в теле, а не в query/path. Тело читается один раз: Starlette кеширует
-    его, и последующий парсинг модели в эндпоинте увидит те же данные.
-    Значение не считается доверенным — оно проходит verify_telegram_id ниже.
+    Нужно для POST-вызовов фронтенда, которые шлют telegram_id/init_data
+    в теле, а не в query (upgrade шлёт form без заголовка initData, чтобы
+    не триггерить CORS-preflight). Тело читается один раз: Starlette
+    кеширует его, и последующий парсинг модели в эндпоинте увидит те же
+    данные. Значение не считается доверенным — подпись проверяется ниже.
     """
     try:
         body = await request.body()
@@ -132,13 +133,13 @@ async def _telegram_id_from_body(request: Request):
     try:
         if "application/x-www-form-urlencoded" in content_type:
             values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
-            raw_values = values.get("telegram_id") or []
+            raw_values = values.get(field) or []
             return raw_values[-1] if raw_values else None
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     if isinstance(payload, dict):
-        return payload.get("telegram_id")
+        return payload.get(field)
     return None
 
 
@@ -153,13 +154,19 @@ async def get_user_with_access(
     Админы (is_admin / ADMIN_IDS) проходят всегда.
 
     telegram_id берётся из query или path-параметра; если его там нет —
-    из тела запроса (см. _telegram_id_from_body). Без этого POST-эндпоинты,
+    из тела запроса (см. _body_value). Без этого POST-эндпоинты,
     которые шлют telegram_id только в теле, падали с 422.
+    init_data берётся из заголовка; если нет — из тела (upgrade шлёт
+    init_data полем формы без заголовка, иначе апгрейд всегда падал с 401).
     """
     if telegram_id is None:
         telegram_id = request.path_params.get("telegram_id")
     if telegram_id is None:
-        telegram_id = await _telegram_id_from_body(request)
+        telegram_id = await _body_value(request, "telegram_id")
+    if not init_data:
+        body_init_data = await _body_value(request, "init_data")
+        if body_init_data:
+            init_data = str(body_init_data)
     if telegram_id is None:
         raise HTTPException(status_code=422, detail="Не передан telegram_id")
     try:
