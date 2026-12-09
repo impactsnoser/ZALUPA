@@ -16,9 +16,9 @@ import hmac
 import json
 import os
 import time
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qs, parse_qsl
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -114,15 +114,59 @@ def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
     return authenticated_id
 
 
+async def _telegram_id_from_body(request: Request):
+    """Достаёт telegram_id из тела запроса (JSON или form).
+
+    Нужно для старых POST-вызовов фронтенда, которые шлют telegram_id
+    в теле, а не в query/path. Тело читается один раз: Starlette кеширует
+    его, и последующий парсинг модели в эндпоинте увидит те же данные.
+    Значение не считается доверенным — оно проходит verify_telegram_id ниже.
+    """
+    try:
+        body = await request.body()
+    except Exception:  # noqa: BLE001 — тело может отсутствовать (GET)
+        return None
+    if not body:
+        return None
+    content_type = request.headers.get("content-type", "")
+    try:
+        if "application/x-www-form-urlencoded" in content_type:
+            values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+            raw_values = values.get("telegram_id") or []
+            return raw_values[-1] if raw_values else None
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if isinstance(payload, dict):
+        return payload.get("telegram_id")
+    return None
+
+
 async def get_user_with_access(
-    telegram_id: int,
+    request: Request,
+    telegram_id: int | None = None,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
 ) -> User:
     """Проверяет подпись Telegram И доступ пользователя (белый список).
-    
+
     Админы (is_admin / ADMIN_IDS) проходят всегда.
+
+    telegram_id берётся из query или path-параметра; если его там нет —
+    из тела запроса (см. _telegram_id_from_body). Без этого POST-эндпоинты,
+    которые шлют telegram_id только в теле, падали с 422.
     """
+    if telegram_id is None:
+        telegram_id = request.path_params.get("telegram_id")
+    if telegram_id is None:
+        telegram_id = await _telegram_id_from_body(request)
+    if telegram_id is None:
+        raise HTTPException(status_code=422, detail="Не передан telegram_id")
+    try:
+        telegram_id = int(telegram_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+
     verified_id = verify_telegram_id(telegram_id, init_data)
     
     user = await session.scalar(select(User).where(User.telegram_id == verified_id))

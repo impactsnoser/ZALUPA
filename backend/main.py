@@ -318,12 +318,13 @@ async def register(
 
 
 class SellItemRequest(BaseModel):
-    telegram_id: int
+    # telegram_id — в query (зависимость get_user_with_access), не в теле.
     inventory_id: int
 
 
 class SellAllRequest(BaseModel):
-    telegram_id: int
+    # telegram_id — в query; теловая модель пустая, но тело {} принимаем.
+    pass
 
 
 @app.get("/api/inventory/{telegram_id}")

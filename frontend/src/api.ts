@@ -633,19 +633,19 @@ export const api = {
       body: JSON.stringify({ case_id: caseId }),
     }),
   sellInventoryItem: (telegramId: number, inventoryId: number) =>
-    request<SellResult>("/api/inventory/sell-item", {
+    request<SellResult>(`/api/inventory/sell-item?telegram_id=${telegramId}`, {
       method: "POST",
-      body: JSON.stringify({ telegram_id: telegramId, inventory_id: inventoryId }),
+      body: JSON.stringify({ inventory_id: inventoryId }),
     }),
   sellAllInventory: (telegramId: number) =>
-    request<SellAllResult>("/api/inventory/sell-all", {
+    request<SellAllResult>(`/api/inventory/sell-all?telegram_id=${telegramId}`, {
       method: "POST",
-      body: JSON.stringify({ telegram_id: telegramId }),
+      body: JSON.stringify({}),
     }),
   withdrawInventoryItem: (telegramId: number, inventoryId: number) =>
-    request<WithdrawResult>("/api/inventory/withdraw-item", {
+    request<WithdrawResult>(`/api/inventory/withdraw-item?telegram_id=${telegramId}`, {
       method: "POST",
-      body: JSON.stringify({ telegram_id: telegramId, inventory_id: inventoryId }),
+      body: JSON.stringify({ inventory_id: inventoryId }),
     }),
   getWithdrawals: (telegramId: number) =>
     request<WithdrawalsResponse>(`/api/inventory/withdrawals/${telegramId}`),
