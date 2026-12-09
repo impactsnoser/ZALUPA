@@ -570,8 +570,28 @@ audio#secret-track { display: none; }
 /* Canvas вынесен в отдельный GPU-слой, чтобы его кадры не перерисовывали весь экран. */
 .rk-canvas {
   position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%;
-  pointer-events: none; display: block; transform: translateZ(0); will-change: transform;
+  pointer-events: none; display: block; transform: translateZ(0); will-change: transform, opacity;
+  transition: opacity 0.25s ease;
 }
+/* Новая GIF-анимация полёта/взрыва (public/assets/rocket-*.gif).
+   В полёте и после краша она поверх canvas; в waiting/countdown скрыта —
+   там видна canvas-ракета на старте. */
+.rocket-animation {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  overflow: hidden; pointer-events: none;
+}
+.rocket-animation__image {
+  display: block; width: 100%; height: 100%;
+  object-fit: contain; user-select: none; -webkit-user-drag: none;
+}
+.rk-animation {
+  z-index: 2; opacity: 0; visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+.rk-stage.flying .rk-animation,
+.rk-stage.finished .rk-animation { opacity: 1; visibility: visible; }
+.rk-stage.flying .rk-canvas,
+.rk-stage.finished .rk-canvas { opacity: 0; }
 .rk-msg {
   position: absolute; left: 50%; bottom: 14px; z-index: 4; transform: translateX(-50%);
   padding: 6px 14px; border-radius: 999px; max-width: calc(100% - 24px); text-align: center;

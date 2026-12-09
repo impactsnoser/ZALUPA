@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type RocketRound, type RocketRoundStatus } from "../api";
 import { fmt } from "../lib/format";
 import { Ton } from "../ui/Icons";
+import RocketAnimation from "./RocketAnimation";
 
 type GameProps = {
   balance: number;
@@ -572,6 +573,10 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
           resetRef={resetRef}
           shownRef={shownRef}
         />
+
+        {/* Новая GIF-анимация: видна в полёте и при взрыве (см. .rk-stage.flying/.finished в CSS);
+            в waiting/countdown остаётся canvas-ракета на старте. */}
+        <RocketAnimation crashed={status === "finished"} className="rk-animation" />
 
         {status === "waiting" && (
           <div className="rk-overlay-count">
