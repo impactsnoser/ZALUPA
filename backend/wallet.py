@@ -12,7 +12,7 @@ import hmac
 import logging
 import secrets
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -589,101 +589,6 @@ async def referral_stats(
             f"https://t.me/PresentKleinbot?start={ref_code}" if ref_code else None
         ),
     }
-
-
-# ---------------------------------------------------------------- дейлик-стрик
-
-# Награды за день серии подряд (в Stars), дальше цикл повторяется с конца.
-DAILY_STREAK_REWARDS_STARS = [15, 25, 40, 60, 90, 130, 300]
-
-
-def _daily_reward_for_day(day: int) -> int:
-    day = max(1, day)
-    return DAILY_STREAK_REWARDS_STARS[min(day, len(DAILY_STREAK_REWARDS_STARS)) - 1]
-
-
-def _daily_status(user: User, today: date) -> dict:
-    """Эффективный статус стрика на дату today (UTC): пропуск дня = сброс."""
-    stored = int(user.streak_days or 0)
-    best = int(user.best_streak_days or 0)
-    last = user.last_daily_date
-    if last == today:
-        streak = stored
-        can_claim = False
-        claimed_today = True
-        next_day = max(stored + 1, 1)
-    elif last == today - timedelta(days=1):
-        streak = stored
-        can_claim = True
-        claimed_today = False
-        next_day = stored + 1
-    else:
-        streak = 0
-        can_claim = True
-        claimed_today = False
-        next_day = 1
-    cycle_day = ((next_day - 1) % 7) + 1 if can_claim else (((streak - 1) % 7) + 1 if streak else 1)
-    return {
-        "streak_days": streak,
-        "best_streak_days": best,
-        "can_claim": can_claim,
-        "claimed_today": claimed_today,
-        "last_claim_date": last.isoformat() if last else None,
-        "next_streak_day": next_day,
-        "reward_stars": _daily_reward_for_day(next_day) if can_claim else 0,
-        "cycle_rewards": list(DAILY_STREAK_REWARDS_STARS),
-        "cycle_day": cycle_day,
-    }
-
-
-@router.get("/daily/status")
-async def daily_status(
-    user: User = Depends(get_user_with_access),
-):
-    """Текущий стрик и можно ли забрать ежедневный бонус сегодня (UTC)."""
-    return _daily_status(user, datetime.now(timezone.utc).date())
-
-
-@router.post("/daily/claim")
-@limiter.limit("10/minute")
-async def claim_daily(
-    request: Request,
-    user: User = Depends(get_user_with_access),
-    session: AsyncSession = Depends(get_session),
-):
-    """Забрать ежедневный бонус; серия растёт, пропуск дня её сбрасывает."""
-    today = datetime.now(timezone.utc).date()
-    async with session.begin():
-        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
-        status = _daily_status(user, today)
-        if not status["can_claim"]:
-            raise HTTPException(
-                status_code=400, detail="Ежедневный бонус уже получен сегодня"
-            )
-        streak = int(status["next_streak_day"])
-        reward = int(status["reward_stars"])
-        user.balance_stars += reward
-        user.streak_days = streak
-        user.best_streak_days = max(int(user.best_streak_days or 0), streak)
-        user.last_daily_date = today
-        _add_transaction(
-            session,
-            user,
-            amount=reward,
-            kind="daily_streak",
-            label=f"Ежедневный бонус: день {streak} подряд",
-            reference=today.isoformat(),
-        )
-    _cache_invalidate(user.telegram_id)
-    result = _daily_status(user, today)
-    result.update(
-        {
-            "reward_stars": reward,
-            "balance_stars": user.balance_stars,
-            "balance_ton": stars_to_ton(user.balance_stars),
-        }
-    )
-    return result
 
 
 @router.post("/promo/activate")

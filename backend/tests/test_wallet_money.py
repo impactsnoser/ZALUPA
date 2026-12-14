@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -173,56 +173,6 @@ async def test_send_welcome_uses_referral_state(session, monkeypatch):
     assert chat_id == 777
     assert "пригласил друг" in text
     assert sent.call_args.kwargs["reply_markup"] is not None
-
-
-# ---------------------------------------------------------------------------
-# Дейлик-стрик: статус по датам (UTC), награды цикла
-
-def _streak_user(streak, last):
-    user = MagicMock()
-    user.streak_days = streak
-    user.best_streak_days = max(streak, 3)
-    user.last_daily_date = last
-    return user
-
-
-def test_daily_status_never_claimed():
-    today = date(2026, 12, 14)
-    status = wallet._daily_status(_streak_user(0, None), today)
-    assert status["can_claim"] is True
-    assert status["next_streak_day"] == 1
-    assert status["reward_stars"] == wallet.DAILY_STREAK_REWARDS_STARS[0]
-    assert status["streak_days"] == 0
-
-
-def test_daily_status_continues_after_yesterday():
-    today = date(2026, 12, 14)
-    status = wallet._daily_status(_streak_user(3, today - timedelta(days=1)), today)
-    assert status["can_claim"] is True
-    assert status["next_streak_day"] == 4
-    assert status["reward_stars"] == wallet.DAILY_STREAK_REWARDS_STARS[3]
-    assert status["streak_days"] == 3
-
-
-def test_daily_status_claimed_today():
-    today = date(2026, 12, 14)
-    status = wallet._daily_status(_streak_user(3, today), today)
-    assert status["can_claim"] is False
-    assert status["claimed_today"] is True
-    assert status["streak_days"] == 3
-
-
-def test_daily_status_broken_streak_resets():
-    today = date(2026, 12, 14)
-    status = wallet._daily_status(_streak_user(5, today - timedelta(days=2)), today)
-    assert status["streak_days"] == 0
-    assert status["next_streak_day"] == 1
-    assert status["best_streak_days"] == 5
-
-
-def test_daily_reward_caps_at_cycle_end():
-    assert wallet._daily_reward_for_day(7) == wallet.DAILY_STREAK_REWARDS_STARS[-1]
-    assert wallet._daily_reward_for_day(30) == wallet.DAILY_STREAK_REWARDS_STARS[-1]
 
 
 def test_parse_promo_duration_bounds():

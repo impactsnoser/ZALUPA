@@ -9,14 +9,13 @@
 
 import os
 from collections.abc import AsyncIterator
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -119,10 +118,6 @@ class User(Base):
     ref_code: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     # ID пользователя-пригласившего (для реферальной системы).
     referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    # Дейлик-стрик: текущая серия дней подряд, рекорд и дата последнего клейма (UTC).
-    streak_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    best_streak_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    last_daily_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -654,10 +649,7 @@ async def _migrate_users(connection) -> None:
                 ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE,
                 ADD COLUMN IF NOT EXISTS luck_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0,
                 ADD COLUMN IF NOT EXISTS ref_code VARCHAR UNIQUE,
-                ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id),
-                ADD COLUMN IF NOT EXISTS streak_days INTEGER NOT NULL DEFAULT 0,
-                ADD COLUMN IF NOT EXISTS best_streak_days INTEGER NOT NULL DEFAULT 0,
-                ADD COLUMN IF NOT EXISTS last_daily_date DATE
+                ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id)
                 """
             )
         )
@@ -682,18 +674,6 @@ async def _migrate_users(connection) -> None:
         if "referred_by" not in existing:
             await connection.execute(
                 text("ALTER TABLE users ADD COLUMN referred_by INTEGER REFERENCES users(id)")
-            )
-        if "streak_days" not in existing:
-            await connection.execute(
-                text("ALTER TABLE users ADD COLUMN streak_days INTEGER NOT NULL DEFAULT 0")
-            )
-        if "best_streak_days" not in existing:
-            await connection.execute(
-                text("ALTER TABLE users ADD COLUMN best_streak_days INTEGER NOT NULL DEFAULT 0")
-            )
-        if "last_daily_date" not in existing:
-            await connection.execute(
-                text("ALTER TABLE users ADD COLUMN last_daily_date DATE")
             )
 
 
