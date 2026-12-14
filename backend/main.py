@@ -634,6 +634,36 @@ async def get_withdrawals(
     }
 
 
+def _display_upgrade_roll(
+    roll: float, chance: float, display_chance: float, is_win: bool
+) -> float:
+    """Позиция стрелки на колесе апгрейда (0..1), которую видит игрок.
+
+    Серверный шанс ниже номинального (маржа + глобальный return factor),
+    поэтому сырой бросок при проигрыше мог попасть внутрь нарисованного
+    сектора победы — визуально «должно было выиграть». Пересчитываем позицию
+    так, чтобы она всегда лежала в своей зоне: победа останавливает стрелку
+    до порога, проигрыш докручивает её за порог. Зазор 1,2% (~4°) не даёт
+    стрелке застыть ровно на границе сектора.
+    """
+
+    display = min(1.0, max(0.0, display_chance))
+    if display <= 0.0:
+        return min(0.999, max(0.0, roll))
+
+    gap = 0.012
+    if is_win:
+        if chance <= 0.0:
+            return 0.0
+        position = (roll / chance) * max(0.0, display - gap)
+        return min(display - gap, max(0.0, position))
+
+    if display >= 1.0:
+        return 0.9999
+    position = display + gap + ((roll - chance) / (1.0 - chance)) * (1.0 - display - gap)
+    return min(0.9999, max(display + gap, position))
+
+
 @app.post("/api/upgrade")
 @limiter.limit("10/minute")
 async def upgrade(
@@ -743,6 +773,11 @@ async def upgrade(
             if not targets:
                 raise HTTPException(status_code=400, detail="В каталоге пока нет NFT для мистери-апгрейда")
             target = secrets.choice(targets)
+            # На колесе показан средний номинальный шанс по всему пулу NFT.
+            display_chance = sum(
+                min(1.0, from_price / t.price_stars) if t.price_stars > 0 else 1.0
+                for t in targets
+            ) / len(targets)
         else:
             if req.target_gift_id is None:
                 raise HTTPException(status_code=422, detail="Выберите целевой подарок")
@@ -756,11 +791,17 @@ async def upgrade(
                 status_code=400, detail="Целевой подарок должен быть дороже общей стоимости ставки"
             )
 
+        if not req.mystery:
+            # Игрок видит номинальный шанс «ставка / цель» (2x = 50%),
+            # сервер разыгрывает его со скрытой маржой.
+            display_chance = min(1.0, from_price / to_price)
+
         chance = (from_price / to_price) * MARGIN_COEF * await get_global_return_factor(session)
         if req.mystery:
             chance = min(1.0, chance)
         roll = secrets.randbelow(RNG_PRECISION) / RNG_PRECISION  # [0, 1)
         is_win = roll < chance
+        display_roll = _display_upgrade_roll(roll, chance, display_chance, is_win)
 
         if inventory_ids:
             await session.execute(delete(InventoryItem).where(
@@ -817,8 +858,10 @@ async def upgrade(
 
     return {
         "win": is_win,
-        "roll": round(roll, 6),      # бросок 0..1; победа, если roll < chance
-        "chance": round(chance, 6),  # шанс 0..1
+        # Позиция стрелки 0..1 в зоне игрока: при победе < chance,
+        # при проигрыше > chance. Сырой серверный бросок наружу не отдаём.
+        "roll": round(display_roll, 6),
+        "chance": round(display_chance, 6),  # номинальный шанс, который видит игрок
         "new_inventory_id": new_inventory_id,
         "consumed_count": len(items),
         "balance_stars": user.balance_stars,

@@ -395,8 +395,10 @@ export interface RocketHistory {
 
 export interface UpgradeResult {
   win: boolean;
-  roll: number; // 0..1, победа если roll < chance
-  chance: number; // 0..1
+  /** Куда встала стрелка, 0..1. Победа всегда < chance, проигрыш > chance. */
+  roll: number;
+  /** Номинальный шанс, который видит игрок (ставка / цель). */
+  chance: number;
   new_inventory_id: number | null;
   consumed_count?: number;
   balance_stars?: number;
