@@ -42,6 +42,8 @@ const KIND_LABEL: Record<string, string> = {
   win: "Выигрыш",
   deposit_stars: "Пополнение Stars",
   deposit_ton: "Пополнение TON",
+  referral: "Реферальный бонус",
+  promo: "Промокод",
 };
 
 function txDate(raw: string): string {
@@ -258,7 +260,9 @@ export default function App() {
       <main>
         {tab === "cases" && <CasesPage onOpen={setCaseId} />}
         {tab === "games" && <GamesPage onPlay={setGame} />}
-        {tab === "friends" && <FriendsPage link={link} onCopy={copyLink} onInvite={invite} />}
+        {tab === "friends" && (
+    <FriendsPage link={link} telegramId={getTelegramId()} onCopy={copyLink} onInvite={invite} />
+  )}
         {tab === "profile" && (
           <ProfilePage
             name={name}

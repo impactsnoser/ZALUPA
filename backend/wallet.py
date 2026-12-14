@@ -31,6 +31,7 @@ from config import (
     MIN_STARS_DEPOSIT,
     MIN_TON_DEPOSIT,
     PUBLIC_BASE_URL,
+    REFERRAL_PERCENT,
     STARS_PER_TON,
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_WEBHOOK_DISABLED,
@@ -182,6 +183,39 @@ def _add_transaction(
     )
 
 
+async def _credit_referral(
+    session: AsyncSession, user: User, payment: Payment
+) -> None:
+    """Начисляет пригласившему процент с пополнения друга.
+
+    Вызывается только из `_credit_payment`, который сам гарантирует
+    однократное зачисление платежа — отдельная защита не нужна.
+    """
+    if not user.referred_by or REFERRAL_PERCENT <= 0:
+        return
+
+    bonus = payment.amount_stars * REFERRAL_PERCENT // 100
+    if bonus <= 0:
+        return
+
+    referrer = await session.scalar(
+        select(User).where(User.id == user.referred_by).with_for_update()
+    )
+    if referrer is None or referrer.id == user.id:
+        return
+
+    referrer.balance_stars += bonus
+    _add_transaction(
+        session,
+        referrer,
+        amount=bonus,
+        kind="referral",
+        label=f"Реферальный бонус: {REFERRAL_PERCENT}% с пополнения друга",
+        reference=f"payment:{payment.id}",
+    )
+    _cache_invalidate(referrer.telegram_id)
+
+
 async def _credit_payment(
     session: AsyncSession, payment: Payment, external_id: str | None
 ) -> None:
@@ -215,6 +249,7 @@ async def _credit_payment(
         label=label,
         reference=payment.payload,
     )
+    await _credit_referral(session, user, payment)
     _cache_invalidate(user.telegram_id)
 
 
@@ -467,6 +502,52 @@ async def credit(
     return {
         "balance_stars": user.balance_stars,
         "balance_ton": stars_to_ton(user.balance_stars),
+    }
+
+
+@router.get("/referrals/{telegram_id}")
+async def referral_stats(
+    user: User = Depends(get_user_with_access),
+    session: AsyncSession = Depends(get_session),
+):
+    """Статистика приглашений: сколько друзей и сколько начислено бонусов."""
+    invited = await session.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(User.referred_by == user.id)
+    )
+    earned = await session.scalar(
+        select(func.coalesce(func.sum(WalletTransaction.amount), 0)).where(
+            WalletTransaction.user_id == user.id,
+            WalletTransaction.kind == "referral",
+        )
+    )
+    earned_stars = int(earned or 0)
+
+    ref_code = user.ref_code
+    if not ref_code:
+        # У старых аккаунтов кода может не быть — выдаём при первом открытии.
+        for _ in range(10):
+            candidate = secrets.token_urlsafe(8)[:10]
+            exists = await session.scalar(
+                select(User.id).where(User.ref_code == candidate)
+            )
+            if not exists:
+                ref_code = candidate
+                break
+        if ref_code:
+            user.ref_code = ref_code
+            await session.commit()
+
+    return {
+        "invited": int(invited or 0),
+        "earned_stars": earned_stars,
+        "earned_ton": stars_to_ton(earned_stars),
+        "percent": REFERRAL_PERCENT,
+        "ref_code": ref_code,
+        "ref_link": (
+            f"https://t.me/PresentKleinbot?start={ref_code}" if ref_code else None
+        ),
     }
 
 

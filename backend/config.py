@@ -90,6 +90,9 @@ MAX_STARS_DEPOSIT = max(MIN_STARS_DEPOSIT, _env_int("MAX_STARS_DEPOSIT", 10000))
 # Коэффициент выкупа при продаже предмета из инвентаря (1.0 = полная цена).
 SELL_COEF = max(0.01, _env_float("SELL_COEF", "1.0"))
 
+# Реферальный бонус: процент от каждого пополнения приглашённого друга.
+REFERRAL_PERCENT = min(50, max(0, _env_int("REFERRAL_PERCENT", 10)))
+
 
 def _parse_admin_ids(raw: str) -> set[int]:
     """Разбирает "123, 456 789" в набор Telegram ID."""

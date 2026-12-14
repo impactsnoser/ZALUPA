@@ -103,6 +103,15 @@ export interface Wallet {
   transactions: WalletTransaction[];
 }
 
+export interface ReferralStats {
+  invited: number;
+  earned_stars: number;
+  earned_ton: number;
+  percent: number;
+  ref_code: string | null;
+  ref_link: string | null;
+}
+
 export interface BestDrop {
   name: string;
   value_stars: number;
@@ -594,6 +603,8 @@ export const api = {
   cancelBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/cancel`, { method: "POST", body: JSON.stringify({ telegram_id: telegramId }) }),
   getGifts: () => request<Gift[]>("/api/gifts"),
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
+  referralStats: (telegramId: number) =>
+    request<ReferralStats>(`/api/referrals/${telegramId}`),
   register: (telegramId: number, username: string | null) =>
     request<RegisterResult>("/api/register", {
       method: "POST",
