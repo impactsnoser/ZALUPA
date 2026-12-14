@@ -913,8 +913,13 @@ async def worker_loop() -> None:
             global _last_sync
             now = time.monotonic()
             if now - _last_sync >= VAULT_SYNC_INTERVAL_SECONDS:
-                async with SessionLocal() as session:
-                    await sync_vault_stock(session)
+                try:
+                    async with SessionLocal() as session:
+                        await sync_vault_stock(session)
+                finally:
+                    # И при ошибке: иначе при мёртвом userbot синк будет
+                    # долбить Telegram каждые POLL_SECONDS, а не по интервалу.
+                    _last_sync = time.monotonic()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — воркер не должен умирать
@@ -991,7 +996,7 @@ async def vault_status(session: AsyncSession) -> dict:
             continue
         if not norm["can_be_transferred"]:
             continue
-        if norm["transfer_star_count"] > 0:
+        if norm["transfer_star_count"] > VAULT_TRANSFER_STAR_LIMIT:
             continue
         nt = norm["next_transfer_date"]
         if nt and nt > datetime.now(timezone.utc):

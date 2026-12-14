@@ -716,6 +716,11 @@ export const api = {
       `/api/admin/vault/run?telegram_id=${telegramId}`,
       { method: "POST" },
     ),
+  syncVault: (telegramId: number) =>
+    request<{ synced: number; error: string; status: VaultStatus }>(
+      `/api/admin/vault/sync?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
   adminUsers: (telegramId: number, query: string) =>
     request<{ users: AdminUser[] }>(
       `/api/admin/users?telegram_id=${telegramId}&q=${encodeURIComponent(query)}`,

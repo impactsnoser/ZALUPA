@@ -68,6 +68,7 @@ export default function AdminModal({
   const [note, setNote] = useState("");
   const [userPriceFilter, setUserPriceFilter] = useState<number | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
+  const [vaultError, setVaultError] = useState("");
   const [actions, setActions] = useState<AdminActionEntry[] | null>(null);
   const [logBusy, setLogBusy] = useState(false);
   const [rtp, setRtp] = useState<RtpReport | null>(null);
@@ -100,8 +101,14 @@ export default function AdminModal({
   const loadVault = useCallback(async () => {
     try {
       setVault(await api.getVaultStatus(telegramId));
+      setVaultError("");
     } catch (err) {
+      // Не смешиваем ошибку с загрузкой: иначе «Загружаем состояние банка…»
+      // висит вечно и причину не видно.
       setVault(null);
+      setVaultError(
+        err instanceof Error ? err.message : "Не удалось загрузить состояние банка",
+      );
       console.warn("vault status unavailable", err);
     }
   }, [telegramId]);
@@ -152,6 +159,26 @@ export default function AdminModal({
       setVault(result.status);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось обработать очередь");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function syncVaultNow() {
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.syncVault(telegramId);
+      setVault(result.status);
+      setVaultError("");
+      setNote(
+        result.error
+          ? `Синхронизация не удалась: ${result.error}`
+          : `Банк синхронизирован: обновлено подарков — ${result.synced}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось синхронизировать банк");
     } finally {
       setBusy(false);
     }
@@ -390,6 +417,16 @@ export default function AdminModal({
             </p>
             <button className="btn primary wide" onClick={() => void runVaultNow()} disabled={busy}>
               {busy ? "Обрабатываем…" : "Обработать очередь сейчас"}
+            </button>
+            <button className="btn wide" onClick={() => void syncVaultNow()} disabled={busy}>
+              {busy ? "…" : "Синхронизировать банк"}
+            </button>
+          </>
+        ) : vaultError ? (
+          <>
+            <p className="notice bad">Не удалось загрузить состояние банка: {vaultError}</p>
+            <button className="btn wide" onClick={() => void loadVault()}>
+              Повторить
             </button>
           </>
         ) : (
