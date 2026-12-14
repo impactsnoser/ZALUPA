@@ -113,6 +113,16 @@ ADMIN_IDS = _parse_admin_ids(DEFAULT_ADMIN_IDS) | _parse_admin_ids(
     os.getenv("ADMIN_IDS", "")
 )
 
+# Дневная сводка админу в бота. Час — UTC; получатели по умолчанию ADMIN_IDS.
+DAILY_DIGEST_ENABLED = os.getenv("DAILY_DIGEST_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+DAILY_DIGEST_HOUR_UTC = min(23, max(0, _env_int("DAILY_DIGEST_HOUR_UTC", 9)))
+DIGEST_CHAT_IDS = _parse_admin_ids(os.getenv("DIGEST_CHAT_IDS", "")) or ADMIN_IDS
+
 # Numeric Telegram ID of the personal account connected as the gift vault
 # through Telegram Business. Never accept another business account as stock.
 try:

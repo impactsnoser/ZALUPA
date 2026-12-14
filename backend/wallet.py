@@ -722,6 +722,7 @@ async def _vault_help_text(session: AsyncSession) -> str:
 ADD_PROMO_PREFIX = "/add_promo"
 DELETE_PROMO_PREFIX = "/del_promo"
 PROMO_LIST_COMMANDS = {"/promos", "/promo_list"}
+DIGEST_COMMAND = "/digest"
 
 
 def _parse_promo_duration(raw: str) -> timedelta | None:
@@ -984,6 +985,7 @@ async def telegram_webhook(
             command_token.startswith(ADD_PROMO_PREFIX)
             or command_token.startswith(DELETE_PROMO_PREFIX)
             or command_token in PROMO_LIST_COMMANDS
+            or command_token == DIGEST_COMMAND
         )
         if is_promo_command:
             if sender_id not in ADMIN_IDS:
@@ -998,11 +1000,17 @@ async def telegram_webhook(
                         if code
                         else "Формат: /del_promo КОД"
                     )
+                elif command_token == DIGEST_COMMAND:
+                    # Локальный импорт: daily_digest тянет analytics -> games,
+                    # а games импортирует wallet — на верхнем уровне был бы цикл.
+                    from daily_digest import build_digest
+
+                    reply = await build_digest(session)
                 else:
                     reply = await _list_promos(session)
                 await telegram_bot.send_message(sender_id, reply)
             except Exception as exc:  # noqa: BLE001 — вебхук не должен падать
-                log.warning("promo command failed: %s", exc)
+                log.warning("admin command failed: %s", exc)
             return {"ok": True}
 
         text = lower_text

@@ -29,6 +29,8 @@ ZALUPA/
 │   ├── telegram_auth.py     # проверка initData подписи Telegram
 │   ├── telegram_bot.py      # Bot API: счета, webhook, getChatMember, подарки
 │   ├── live_feed.py         # лента выигрышей + счётчик онлайна (heartbeat)
+│   ├── analytics.py         # RTP: оборот, выплаты, факт против плана
+│   ├── daily_digest.py      # дневная сводка экономики админу в бота
 │   ├── gift_vault.py        # банк подарков: резерв, transferGift, очередь, ретраи
 │   ├── gift_userbot.py      # Telethon userbot (MTProto) для передачи NFT
 │   ├── manage.py            # CLI: python -m backend.manage reset-users
@@ -112,6 +114,9 @@ TELEGRAM_API_ID / TELEGRAM_API_HASH / TELEGRAM_USER_SESSION   # userbot (MTProto
 TON_DEPOSIT_ADDRESS / TONCENTER_BASE / TONCENTER_API_KEY
 VAULT_RESERVE_REQUIRED=1
 TELEGRAM_WEBHOOK_DISABLED
+DAILY_DIGEST_ENABLED=1
+DAILY_DIGEST_HOUR_UTC=9
+DIGEST_CHAT_IDS          # по умолчанию ADMIN_IDS
 ```
 
 Для **frontend**: `VITE_API_URL` (или `window.__PRESENTKLEIN_API_URL__`). В проде `/api` проксируется через `serve.mjs` // `vite.config.ts`.

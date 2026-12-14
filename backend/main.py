@@ -50,6 +50,7 @@ import telegram_bot
 import gift_vault
 import gift_userbot
 import live_feed
+import daily_digest
 from admin import router as admin_router
 from games import router as games_router
 from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton, _cache_invalidate
@@ -65,7 +66,10 @@ async def lifespan(app: FastAPI):
     await configure_webhook()
     # Автоматический вывод подарков из банка: очередь разбирается фоном.
     gift_vault.start_worker()
+    # Дневная сводка админу в бота.
+    await daily_digest.start_worker()
     yield
+    await daily_digest.stop_worker()
     await gift_vault.stop_worker()
     await gift_userbot.stop()
     await close_db()
