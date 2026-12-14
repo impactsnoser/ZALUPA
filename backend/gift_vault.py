@@ -1269,6 +1269,15 @@ async def vault_status(session: AsyncSession) -> dict:
         datetime.fromtimestamp(_last_sync, tz=timezone.utc) if _last_sync else None
     )
 
+    # Баланс Stars аккаунта-банка (только userbot): админ видит, хватит ли
+    # на платные передачи, не дожидаясь low_stars-алерта.
+    bank_stars_balance: int | None = None
+    if backend_name == "userbot":
+        try:
+            bank_stars_balance = await gift_userbot.stars_balance()
+        except Exception:  # noqa: BLE001 — баланс не критичен для статуса
+            bank_stars_balance = None
+
     return {
         "owner_configured": vault_configured(),
         "owner_id": vault_owner_id(),
@@ -1294,6 +1303,7 @@ async def vault_status(session: AsyncSession) -> dict:
             else None
         ),
         "gifts_in_bank": len(stock),
+        "bank_stars_balance": bank_stars_balance,
         "vault_gifts": {
             "available": vg_counts.get(VAULT_AVAILABLE, 0),
             "reserved": vg_counts.get(VAULT_RESERVED, 0),

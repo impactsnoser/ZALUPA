@@ -593,3 +593,22 @@ async def test_check_alerts_quiet_when_healthy(session):
     assert sent == {}
     send_alert.assert_not_called()
 
+
+async def test_vault_status_includes_bank_stars(session):
+    def exec_result(rows):
+        result = MagicMock()
+        result.all.return_value = rows
+        return result
+
+    session.execute = AsyncMock(
+        side_effect=[exec_result([]), exec_result([])]
+    )
+    with patch("gift_vault.backend", new=AsyncMock(return_value=("userbot", None))), \
+        patch.object(gift_vault.gift_userbot, "stock", new=AsyncMock(return_value=[])), \
+        patch.object(
+            gift_vault.gift_userbot, "stars_balance", new=AsyncMock(return_value=4242)
+        ):
+        status = await gift_vault.vault_status(session)
+    assert status["bank_stars_balance"] == 4242
+    assert status["gifts_in_bank"] == 0
+

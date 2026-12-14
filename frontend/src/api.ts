@@ -259,6 +259,7 @@ export interface VaultStatus {
   connection_enabled: boolean;
   connection_updated_at: string | null;
   gifts_in_bank: number;
+  bank_stars_balance?: number | null;
   available_gifts: { name: string; count: number }[];
   stock_error: string;
   queue: {

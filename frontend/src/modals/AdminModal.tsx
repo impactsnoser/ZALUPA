@@ -442,6 +442,12 @@ export default function AdminModal({
                 <small>Подарков в банке</small>
                 <b>{vault.gifts_in_bank}</b>
               </div>
+              {vault.bank_stars_balance != null && (
+                <div className="vault-cell">
+                  <small>Stars на банке</small>
+                  <b>{vault.bank_stars_balance}</b>
+                </div>
+              )}
               <div className="vault-cell">
                 <small>В очереди</small>
                 <b>{vault.queue.pending}</b>
