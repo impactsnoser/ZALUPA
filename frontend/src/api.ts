@@ -227,6 +227,17 @@ export interface WithdrawalsResponse {
   withdrawals: WithdrawalInfo[];
 }
 
+export interface AdminPromo {
+  code: string;
+  amount_stars: number;
+  uses_total: number;
+  uses_left: number;
+  used: number;
+  expires_at: string | null;
+  created_by: number | null;
+  created_at: string | null;
+}
+
 export interface UserbotStatus {
   available: boolean;
   configured: boolean;
@@ -727,6 +738,21 @@ export const api = {
     request<{ synced: number; error: string; status: VaultStatus }>(
       `/api/admin/vault/sync?telegram_id=${telegramId}`,
       { method: "POST" },
+    ),
+  adminPromos: (telegramId: number) =>
+    request<{ promos: AdminPromo[] }>(`/api/admin/promos?telegram_id=${telegramId}`),
+  createPromo: (
+    telegramId: number,
+    payload: { code: string; amount_stars: number; uses_total: number; expires_in_hours?: number | null },
+  ) =>
+    request<{ ok: boolean; promo: AdminPromo }>(
+      `/api/admin/promos?telegram_id=${telegramId}`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  deletePromo: (telegramId: number, code: string) =>
+    request<{ ok: boolean; code: string; used: number; uses_total: number }>(
+      `/api/admin/promos/${encodeURIComponent(code)}?telegram_id=${telegramId}`,
+      { method: "DELETE" },
     ),
   adminUsers: (telegramId: number, query: string) =>
     request<{ users: AdminUser[] }>(

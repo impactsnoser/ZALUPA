@@ -3,6 +3,7 @@ import {
   api,
   type AdminActionEntry,
   type AdminCaseSetting,
+  type AdminPromo,
   type AdminUser,
   type RtpReport,
   type VaultStatus,
@@ -32,6 +33,8 @@ const ACTION_LABELS: Record<string, string> = {
   vault_run: "Очередь вывода",
   vault_sync: "Синхронизация банка",
   vault_reconcile: "Сверка банка",
+  promo_create: "Создал промокод",
+  promo_delete: "Удалил промокод",
 };
 
 function actionTime(value: string | null) {
@@ -69,6 +72,13 @@ export default function AdminModal({
   const [userPriceFilter, setUserPriceFilter] = useState<number | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [vaultError, setVaultError] = useState("");
+  const [promos, setPromos] = useState<AdminPromo[] | null>(null);
+  const [promosError, setPromosError] = useState("");
+  const [promoCode, setPromoCode] = useState("");
+  const [promoTon, setPromoTon] = useState("");
+  const [promoUses, setPromoUses] = useState("");
+  const [promoHours, setPromoHours] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
   const [actions, setActions] = useState<AdminActionEntry[] | null>(null);
   const [logBusy, setLogBusy] = useState(false);
   const [rtp, setRtp] = useState<RtpReport | null>(null);
@@ -116,6 +126,23 @@ export default function AdminModal({
   useEffect(() => {
     void loadVault();
   }, [loadVault]);
+
+  const loadPromos = useCallback(async () => {
+    try {
+      const result = await api.adminPromos(telegramId);
+      setPromos(result.promos);
+      setPromosError("");
+    } catch (err) {
+      setPromos(null);
+      setPromosError(
+        err instanceof Error ? err.message : "Не удалось загрузить промокоды",
+      );
+    }
+  }, [telegramId]);
+
+  useEffect(() => {
+    void loadPromos();
+  }, [loadPromos]);
 
   async function loadRtp(days: number) {
     setRtpBusy(true);
@@ -181,6 +208,72 @@ export default function AdminModal({
       setError(err instanceof Error ? err.message : "Не удалось синхронизировать банк");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function createPromo() {
+    const code = promoCode.trim().toUpperCase();
+    const tonAmount = Number(promoTon.replace(",", "."));
+    const uses = Math.round(Number(promoUses));
+    const hoursRaw = promoHours.trim();
+    const hours = hoursRaw === "" ? null : Math.round(Number(hoursRaw));
+    if (!code) {
+      setError("Введите код промокода");
+      return;
+    }
+    if (!Number.isFinite(tonAmount) || tonAmount <= 0) {
+      setError("Введите сумму промокода в TON больше 0");
+      return;
+    }
+    if (!Number.isFinite(uses) || uses < 1) {
+      setError("Введите количество активаций от 1");
+      return;
+    }
+    if (hours !== null && (!Number.isFinite(hours) || hours < 1)) {
+      setError("Срок действия — пусто (без срока) или число часов от 1");
+      return;
+    }
+    setPromoBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const amountStars = Math.round(tonAmount * tonRate);
+      const result = await api.createPromo(telegramId, {
+        code,
+        amount_stars: amountStars,
+        uses_total: uses,
+        expires_in_hours: hours,
+      });
+      setNote(
+        `Промокод ${result.promo.code} создан: ${fmt(tonAmount)} TON × ${uses} активаций`,
+      );
+      setPromoCode("");
+      setPromoTon("");
+      setPromoUses("");
+      setPromoHours("");
+      void loadPromos();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать промокод");
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  async function deletePromo(promo: AdminPromo) {
+    if (!window.confirm(`Удалить промокод ${promo.code}? Использован ${promo.used} из ${promo.uses_total}.`)) return;
+    setPromoBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.deletePromo(telegramId, promo.code);
+      setNote(
+        `Промокод ${result.code} удалён (использовано ${result.used} из ${result.uses_total})`,
+      );
+      void loadPromos();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось удалить промокод");
+    } finally {
+      setPromoBusy(false);
     }
   }
 
@@ -431,6 +524,86 @@ export default function AdminModal({
           </>
         ) : (
           <p className="vault-hint">Загружаем состояние банка…</p>
+        )}
+      </section>
+
+      <section className="admin-block">
+        <h3 className="admin-title">Промокоды</h3>
+        <p className="fine">
+          Код активируется игроком в приложении один раз на человека. Срок —
+          часы от создания; пусто — без срока. Те же коды видны боту:{" "}
+          <code>/promos</code>, <code>/del_promo КОД</code>.
+        </p>
+        <div className="admin-search">
+          <input
+            className="admin-input"
+            value={promoCode}
+            onChange={(e) => setPromoCode(e.target.value)}
+            placeholder="Код (напр. OPEN)"
+            disabled={promoBusy}
+          />
+          <input
+            className="admin-input small"
+            value={promoTon}
+            onChange={(e) => setPromoTon(e.target.value)}
+            placeholder="Сумма, TON"
+            inputMode="decimal"
+            disabled={promoBusy}
+          />
+          <input
+            className="admin-input small"
+            value={promoUses}
+            onChange={(e) => setPromoUses(e.target.value)}
+            placeholder="Активаций"
+            inputMode="numeric"
+            disabled={promoBusy}
+          />
+          <input
+            className="admin-input small"
+            value={promoHours}
+            onChange={(e) => setPromoHours(e.target.value)}
+            placeholder="Срок, часов (пусто)"
+            inputMode="numeric"
+            disabled={promoBusy}
+          />
+          <button className="btn primary" onClick={() => void createPromo()} disabled={promoBusy}>
+            {promoBusy ? "…" : "Создать"}
+          </button>
+        </div>
+        {promosError ? (
+          <>
+            <p className="notice bad">Не удалось загрузить промокоды: {promosError}</p>
+            <button className="btn wide" onClick={() => void loadPromos()}>
+              Повторить
+            </button>
+          </>
+        ) : promos === null ? (
+          <p className="fine">Загружаем промокоды…</p>
+        ) : promos.length === 0 ? (
+          <p className="fine">Промокодов пока нет.</p>
+        ) : (
+          promos.map((promo) => (
+            <div className="admin-case-row" key={promo.code}>
+              <div>
+                <b>{promo.code}</b>
+                <small>
+                  {" "}
+                  · {fmt(promo.amount_stars / tonRate)} TON · использовано{" "}
+                  {promo.used} из {promo.uses_total}
+                  {promo.expires_at
+                    ? ` · срок до ${actionTime(promo.expires_at)}`
+                    : " · без срока"}
+                </small>
+              </div>
+              <button
+                className="btn small danger"
+                onClick={() => void deletePromo(promo)}
+                disabled={promoBusy}
+              >
+                Удалить
+              </button>
+            </div>
+          ))
         )}
       </section>
 

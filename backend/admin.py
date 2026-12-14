@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from slowapi import Limiter
@@ -17,11 +19,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from analytics import build_rtp_report
-from config import ADMIN_IDS, MAX_LUCK
+from config import ADMIN_IDS, MAX_LUCK, STARS_PER_TON
 import gift_vault
 from database import (
     AdminAction,
     AppSetting,
+    PromoCode,
     User,
     get_session,
 )
@@ -404,6 +407,124 @@ async def admin_vault_reconcile(
     _log_admin(session, telegram_id, "vault_reconcile")
     await session.commit()
     return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
+
+
+def _promo_dict(promo: PromoCode) -> dict:
+    return {
+        "code": promo.code,
+        "amount_stars": promo.amount_stars,
+        "uses_total": promo.uses_total,
+        "uses_left": promo.uses_left,
+        "used": promo.uses_total - promo.uses_left,
+        "expires_at": promo.expires_at.isoformat() if promo.expires_at else None,
+        "created_by": promo.created_by,
+        "created_at": promo.created_at.isoformat() if promo.created_at else None,
+    }
+
+
+@router.get("/promos")
+async def admin_list_promos(
+    telegram_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Список промокодов для админ-панели (зеркало бот-команды /promos)."""
+    await _load_admin(session, telegram_id, init_data)
+    rows = (
+        await session.scalars(
+            select(PromoCode).order_by(PromoCode.created_at.desc()).limit(limit)
+        )
+    ).all()
+    return {"promos": [_promo_dict(promo) for promo in rows]}
+
+
+class PromoCreateRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    amount_stars: int = Field(gt=0)
+    uses_total: int = Field(ge=1, le=1_000_000)
+    # None — без срока действия; иначе часы от момента создания (макс. год).
+    expires_in_hours: int | None = Field(default=None, ge=1, le=365 * 24)
+
+
+@router.post("/promos")
+@limiter.limit("10/minute")
+async def admin_create_promo(
+    request: Request,
+    telegram_id: int,
+    req: PromoCreateRequest,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Создать промокод из админ-панели (те же лимиты, что у бот-команды)."""
+    await _load_admin(session, telegram_id, init_data)
+    code = req.code.strip().upper()
+    if not code:
+        raise HTTPException(status_code=400, detail="Код не может быть пустым")
+    if req.amount_stars > 100_000 * STARS_PER_TON:
+        raise HTTPException(
+            status_code=400, detail="Сумма промокода больше 100000 TON"
+        )
+    existing = await session.scalar(
+        select(PromoCode.id).where(PromoCode.code == code)
+    )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail=f"Промокод {code} уже существует")
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(hours=req.expires_in_hours)
+        if req.expires_in_hours
+        else None
+    )
+    promo = PromoCode(
+        code=code,
+        amount_stars=req.amount_stars,
+        uses_total=req.uses_total,
+        uses_left=req.uses_total,
+        expires_at=expires_at,
+        created_by=telegram_id,
+    )
+    session.add(promo)
+    _log_admin(
+        session,
+        telegram_id,
+        "promo_create",
+        detail=(
+            f"{code}: {req.amount_stars} stars x{req.uses_total}"
+            + (f", срок {req.expires_in_hours}ч" if req.expires_in_hours else "")
+        ),
+    )
+    await session.commit()
+    return {"ok": True, "promo": _promo_dict(promo)}
+
+
+@router.delete("/promos/{code}")
+@limiter.limit("10/minute")
+async def admin_delete_promo(
+    request: Request,
+    telegram_id: int,
+    code: str,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Удалить промокод (активации удалятся каскадом, как у /del_promo)."""
+    await _load_admin(session, telegram_id, init_data)
+    code = code.strip().upper()
+    promo = await session.scalar(
+        select(PromoCode).where(PromoCode.code == code).with_for_update()
+    )
+    if promo is None:
+        raise HTTPException(status_code=404, detail=f"Промокод {code} не найден")
+    used = promo.uses_total - promo.uses_left
+    uses_total = promo.uses_total
+    await session.delete(promo)
+    _log_admin(
+        session,
+        telegram_id,
+        "promo_delete",
+        detail=f"{code} (использовано {used} из {uses_total})",
+    )
+    await session.commit()
+    return {"ok": True, "code": code, "used": used, "uses_total": uses_total}
 
 
 @router.post("/settings/global-return-factor")
