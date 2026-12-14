@@ -11,6 +11,7 @@ import CaseModal from "./modals/CaseModal";
 import DepositModal from "./modals/DepositModal";
 import AdminModal from "./modals/AdminModal";
 import InfoModal, { type Transaction } from "./modals/InfoModal";
+import PromoModal from "./modals/PromoModal";
 import BrandIntro from "./ui/BrandIntro";
 import AccessDenied from "./ui/AccessDenied";
 
@@ -75,6 +76,7 @@ export default function App() {
   const [caseId, setCaseId] = useState<string | null>(null);
   const [game, setGame] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [promoOpen, setPromoOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   // Баланс хранится на сервере в звёздах, в интерфейсе показываем TON
@@ -278,7 +280,13 @@ export default function App() {
             onDeposit={() => setDepositOpen(true)}
             onAdmin={() => setAdminOpen(true)}
             onSold={handleSold}
-            onMenu={(l) => (l === "Друзья" ? go("friends") : setInfo(l))}
+            onMenu={(l) =>
+              l === "Друзья"
+                ? go("friends")
+                : l === "Промокод"
+                  ? setPromoOpen(true)
+                  : setInfo(l)
+            }
           />
         )}
       </main>
@@ -371,6 +379,14 @@ export default function App() {
           starsPerTon={starsPerTon}
           onClose={() => setAdminOpen(false)}
           onChanged={refreshWallet}
+        />
+      )}
+      {promoOpen && (
+        <PromoModal
+          telegramId={getTelegramId()}
+          starsPerTon={starsPerTon}
+          onClose={() => setPromoOpen(false)}
+          onActivated={refreshWallet}
         />
       )}
       {info && <InfoModal title={info} onClose={() => setInfo(null)} transactions={transactions} />}

@@ -151,6 +151,45 @@ class AdminAction(Base):
     )
 
 
+class PromoCode(Base):
+    """Промокод, созданный админом командой в боте."""
+
+    __tablename__ = "promo_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
+    amount_stars: Mapped[int] = mapped_column(Integer, nullable=False)
+    uses_total: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    uses_left: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class PromoActivation(Base):
+    """Один пользователь может активировать конкретный код только раз."""
+
+    __tablename__ = "promo_activations"
+    __table_args__ = (
+        UniqueConstraint("promo_id", "user_id", name="uq_promo_activation_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    promo_id: Mapped[int] = mapped_column(
+        ForeignKey("promo_codes.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    amount_stars: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Gift(Base):
     __tablename__ = "gifts"
 

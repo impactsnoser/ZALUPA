@@ -103,6 +103,14 @@ export interface Wallet {
   transactions: WalletTransaction[];
 }
 
+export interface PromoActivation {
+  ok: boolean;
+  amount_stars: number;
+  uses_left: number;
+  balance_stars: number;
+  balance_ton: number;
+}
+
 export interface ReferralStats {
   invited: number;
   earned_stars: number;
@@ -605,6 +613,11 @@ export const api = {
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
   referralStats: (telegramId: number) =>
     request<ReferralStats>(`/api/referrals/${telegramId}`),
+  activatePromo: (telegramId: number, code: string) =>
+    request<PromoActivation>("/api/promo/activate", {
+      method: "POST",
+      body: JSON.stringify({ telegram_id: telegramId, code }),
+    }),
   register: (telegramId: number, username: string | null) =>
     request<RegisterResult>("/api/register", {
       method: "POST",

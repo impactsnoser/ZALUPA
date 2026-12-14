@@ -45,6 +45,8 @@ from config import (
 from database import (
     LiveWin,
     Payment,
+    PromoActivation,
+    PromoCode,
     TelegramBusinessConnection,
     User,
     WalletTransaction,
@@ -126,6 +128,11 @@ class CreditRequest(BaseModel):
     telegram_id: int
     amount_stars: int = Field(ge=1, le=10_000_000)
     label: str = Field(default="Выигрыш", max_length=120)
+
+
+class PromoActivateRequest(BaseModel):
+    telegram_id: int
+    code: str = Field(min_length=2, max_length=64)
 
 
 # ---------------------------------------------------------------- помощники
@@ -551,6 +558,64 @@ async def referral_stats(
     }
 
 
+@router.post("/promo/activate")
+@limiter.limit("10/minute")
+async def activate_promo(
+    request: Request,
+    req: PromoActivateRequest,
+    user: User = Depends(get_user_with_access),
+    session: AsyncSession = Depends(get_session),
+):
+    """Активирует промокод: списывает одну активацию и зачисляет звёзды."""
+    code = req.code.strip().upper()
+    async with session.begin():
+        promo = await session.scalar(
+            select(PromoCode).where(PromoCode.code == code).with_for_update()
+        )
+        if promo is None or promo.uses_left <= 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Промокод не найден или активации закончились",
+            )
+
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+        already = await session.scalar(
+            select(PromoActivation.id).where(
+                PromoActivation.promo_id == promo.id,
+                PromoActivation.user_id == user.id,
+            )
+        )
+        if already is not None:
+            raise HTTPException(status_code=400, detail="Этот промокод уже активирован")
+
+        promo.uses_left -= 1
+        session.add(
+            PromoActivation(
+                promo_id=promo.id,
+                user_id=user.id,
+                amount_stars=promo.amount_stars,
+            )
+        )
+        user.balance_stars += promo.amount_stars
+        _add_transaction(
+            session,
+            user,
+            amount=promo.amount_stars,
+            kind="promo",
+            label=f"Промокод {code}",
+            reference=code,
+        )
+
+    _cache_invalidate(user.telegram_id)
+    return {
+        "ok": True,
+        "amount_stars": promo.amount_stars,
+        "uses_left": promo.uses_left,
+        "balance_stars": user.balance_stars,
+        "balance_ton": stars_to_ton(user.balance_stars),
+    }
+
+
 # ---------------------------------------------------------------- Telegram Stars
 
 
@@ -644,6 +709,76 @@ async def _vault_help_text(session: AsyncSession) -> str:
     )
 
 
+ADD_PROMO_PREFIX = "/add_promo"
+
+
+def _parse_promo_command(text: str) -> tuple[str, int, float] | None:
+    """Разбирает /add_promo_КОД_АКТИВАЦИИ_ТОН или /add_promo КОД АКТИВАЦИИ ТОН.
+
+    Код может содержать подчёркивания, поэтому в слитном варианте числа
+    читаются с конца: последнее — TON, предпоследнее — число активаций.
+    """
+    parts = text.split()
+    if not parts or not parts[0].lower().startswith(ADD_PROMO_PREFIX):
+        return None
+
+    if len(parts) >= 4:
+        code, uses_raw, ton_raw = parts[1], parts[2], parts[3]
+    else:
+        rest = parts[0][len(ADD_PROMO_PREFIX):].strip("_")
+        if len(parts) == 3 and rest:
+            # /add_promo_КОД 10000 10 — код слитно с командой.
+            code, uses_raw, ton_raw = rest, parts[1], parts[2]
+        else:
+            pieces = [piece for piece in rest.split("_") if piece]
+            if len(pieces) < 3:
+                return None
+            code = "_".join(pieces[:-2])
+            uses_raw, ton_raw = pieces[-2], pieces[-1]
+
+    try:
+        uses = int(uses_raw)
+        ton = float(ton_raw.replace(",", "."))
+    except ValueError:
+        return None
+
+    if not code or uses < 1 or uses > 1_000_000 or ton <= 0 or ton > 100_000:
+        return None
+    return code, uses, ton
+
+
+async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
+    parsed = _parse_promo_command(text)
+    if parsed is None:
+        return (
+            "Формат: /add_promo_КОД_АКТИВАЦИИ_ТОН\n"
+            "Например: /add_promo_OPEN_24h_10000_10\n"
+            "Или: /add_promo OPEN_24h 10000 10"
+        )
+
+    code, uses, ton = parsed
+    code = code.upper()[:64]
+    amount_stars = max(1, int(round(ton * STARS_PER_TON)))
+
+    async with session.begin():
+        exists = await session.scalar(
+            select(PromoCode.id).where(PromoCode.code == code)
+        )
+        if exists is not None:
+            return f"Промокод {code} уже существует."
+        session.add(
+            PromoCode(
+                code=code,
+                amount_stars=amount_stars,
+                uses_total=uses,
+                uses_left=uses,
+                created_by=admin_id,
+            )
+        )
+
+    return f"Промокод {code} создан: {uses} активаций по {ton:g} TON ({amount_stars} ⭐)."
+
+
 @router.post(WEBHOOK_PATH)
 async def telegram_webhook(
     request: Request,
@@ -726,8 +861,21 @@ async def telegram_webhook(
 
     message = update.get("message") or update.get("edited_message")
     if isinstance(message, dict):
-        text = str(message.get("text") or "").strip().lower()
-        sender = (message.get("from") or {}).get("id")
+        raw_text = str(message.get("text") or "").strip()
+        sender_id = int((message.get("from") or {}).get("id") or 0)
+
+        if raw_text.lower().startswith(ADD_PROMO_PREFIX):
+            if sender_id not in ADMIN_IDS:
+                return {"ok": True}
+            try:
+                reply = await _create_promo(session, raw_text, sender_id)
+                await telegram_bot.send_message(sender_id, reply)
+            except Exception as exc:  # noqa: BLE001 — вебхук не должен падать
+                log.warning("add_promo failed: %s", exc)
+            return {"ok": True}
+
+        text = raw_text.lower()
+        sender = sender_id
         if text in {"/start", "/bank", "банк", "бanc", "вывод"} and int(sender or 0) == int(
             TELEGRAM_VAULT_OWNER_ID or 0
         ):
