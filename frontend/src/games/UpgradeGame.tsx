@@ -50,6 +50,10 @@ function giftsWord(count: number): string {
 
 type PickItem = { key: number; name: string; price: number; imageUrl: string | null };
 
+const MULTIPLIER_PRESETS = [2, 3, 5, 10, 25];
+// Живая заготовка цели: множитель к ставке или желаемый номинальный шанс в %.
+type UpgradeGoal = { kind: "mult"; value: number } | { kind: "pct"; value: number } | null;
+
 function localGiftImage(name: string): string | null {
   const normalized = name.trim().toLocaleLowerCase();
   const gift = GIFTS.find((entry) => entry.name.trim().toLocaleLowerCase() === normalized);
@@ -81,6 +85,8 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const [error, setError] = useState("");
   const [returnFactor, setReturnFactor] = useState(0.8);
   const [betTon, setBetTon] = useState("");
+  const [goal, setGoal] = useState<UpgradeGoal>(null);
+  const [customPct, setCustomPct] = useState("");
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -132,6 +138,44 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const pct = chance * 100;
   const rolling = state === "rolling";
   const canUpgrade = (fromItems.length > 0 || betStars > 0) && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
+  // Заготовка цели живёт: при смене ставки/гифтов цель пересчитывается сама.
+  // Берём ближайший подарок не дешевле расчётной цены (множитель не меньше
+  // запрошенного); если такого в каталоге нет — самый дорогой доступный.
+  const desiredStars = goal && fromValue > 0
+    ? goal.kind === "mult" ? fromValue * goal.value : fromValue / (goal.value / 100)
+    : null;
+  useEffect(() => {
+    if (mode !== "normal" || !goal || fromValue <= 0 || desiredStars === null) return;
+    const eligible = gifts
+      .filter((g) => g.price_stars > fromValue)
+      .sort((a, b) => a.price_stars - b.price_stars);
+    const target = eligible.find((g) => g.price_stars >= desiredStars) ?? eligible[eligible.length - 1] ?? null;
+    const nextId = target?.id ?? null;
+    setToId((prev) => (prev === nextId ? prev : nextId));
+    // toId намеренно не в deps: эффект сам выставляет цель, ручной выбор сбрасывает goal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goal, desiredStars, fromValue, mode, gifts]);
+  const goalFallback = Boolean(goal && desiredStars !== null && toGift && toGift.price_stars < desiredStars);
+  const actualMult = toGift && fromValue > 0 ? toGift.price_stars / fromValue : 0;
+
+  function applyPreset(multiplier: number) {
+    setGoal({ kind: "mult", value: multiplier });
+    setCustomPct("");
+    setState("ready");
+    setResult(null);
+  }
+
+  function applyCustomPct(raw: string) {
+    setCustomPct(raw);
+    const value = Number(raw.replace(",", "."));
+    if (Number.isFinite(value) && value >= 1 && value <= 95) {
+      setGoal({ kind: "pct", value });
+      setState("ready");
+      setResult(null);
+    } else if (raw.trim() === "") {
+      setGoal(null);
+    }
+  }
   const ringRest = mode === "mystery" ? "rgba(211, 180, 255, .15)" : "rgba(204, 183, 218, .16)";
   const ringFill = mode === "mystery" ? "rgba(207, 156, 255, .38)" : "rgba(226, 204, 238, .34)";
 
@@ -155,6 +199,8 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
       tg?.HapticFeedback?.notificationOccurred(res.win ? "success" : "error");
       setFromIds([]);
       setToId(null);
+      setGoal(null);
+      setCustomPct("");
       setBetTon("");
       await load();
     } catch (e) {
@@ -235,7 +281,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
       )}
       <div className="upg-mode-switch" role="tablist" aria-label="Режим апгрейда">
         <button type="button" role="tab" aria-selected={mode === "normal"} className={mode === "normal" ? "active" : ""} disabled={rolling} onClick={() => { setMode("normal"); setResult(null); setState("ready"); setError(""); }}>Обычный</button>
-        <button type="button" role="tab" aria-selected={mode === "mystery"} className={mode === "mystery" ? "active" : ""} disabled={rolling} onClick={() => { setMode("mystery"); setToId(null); setResult(null); setState("ready"); setError(""); }}>Мистери</button>
+        <button type="button" role="tab" aria-selected={mode === "mystery"} className={mode === "mystery" ? "active" : ""} disabled={rolling} onClick={() => { setMode("mystery"); setToId(null); setGoal(null); setCustomPct(""); setResult(null); setState("ready"); setError(""); }}>Мистери</button>
       </div>
       <div className={`upg-stage ${state}`}>
         <div className="upg-aura" aria-hidden="true" />
@@ -311,6 +357,51 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
         ) : slot("Хочу получить", toGift?.name ?? null, toGift?.price_stars ?? null, toGift?.image_url ?? null, fromItems.length ? "Выбери цель дороже ставки" : "Сначала выбери подарки", () => (setQuery(""), setPicker("to")), rolling || fromItems.length === 0)}
       </div>
 
+      {mode === "normal" && (
+        <div className="upg-presets">
+          <div className="upg-presets-head">
+            <span>Быстрый выбор цели</span>
+            <span>
+              {fromValue <= 0
+                ? "сначала выбери ставку"
+                : toGift
+                  ? `Сейчас: ×${fmt(actualMult)} · ${fmt(pct)}%`
+                  : "цель дороже не нашлась"}
+            </span>
+          </div>
+          <div className="upg-presets-row">
+            {MULTIPLIER_PRESETS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`btn secondary upg-preset-chip${goal?.kind === "mult" && goal.value === m ? " active" : ""}`}
+                disabled={rolling || fromValue <= 0}
+                onClick={() => applyPreset(m)}
+              >
+                ×{m}
+              </button>
+            ))}
+            <input
+              className="upg-preset-pct"
+              type="number"
+              inputMode="decimal"
+              min="1"
+              max="95"
+              step="1"
+              placeholder="Свой %"
+              value={customPct}
+              disabled={rolling || fromValue <= 0}
+              onChange={(e) => applyCustomPct(e.target.value)}
+            />
+          </div>
+          {goalFallback && (
+            <small className="muted">
+              В каталоге нет подарка дороже — выбран самый дорогой доступный.
+            </small>
+          )}
+        </div>
+      )}
+
       {canUpgrade && !result && (
         <>
           <div className="upg-odds">
@@ -320,7 +411,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
             </div>
             <b>{fmt(pct)}%</b>
           </div>
-          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ${fmt(fromValueTon)} TON.`} При неудаче все выбранные подарки сгорят.</small>
+          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ${fmt(fromValueTon)} TON${toGift ? ` · цель ×${fmt(actualMult)} (${fmt(toGift.price_stars / tonRate)} TON)` : ""}.`} При неудаче все выбранные подарки сгорят.</small>
         </>
       )}
 
@@ -388,6 +479,9 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
                         setState("ready");
                         setResult(null);
                       } else {
+                        // Ручной выбор отменяет заготовку: дальше игрок сам рулит целью.
+                        setGoal(null);
+                        setCustomPct("");
                         setToId(it.key);
                         setState("ready");
                         setResult(null);

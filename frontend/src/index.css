@@ -492,6 +492,13 @@ audio#secret-track { display: none; }
 .upg-ton-bet-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .upg-ton-bet-input { flex: 1 1 120px; min-width: 0; padding: 6px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); color: #fff; font-size: 13px; }
 .upg-ton-chip { min-height: 32px; padding: 4px 8px; font-size: 11px; }
+.upg-presets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); }
+.upg-presets-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-width: 0; font-size: 11px; color: var(--snow-dim); }
+.upg-presets-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.upg-preset-chip { min-height: 34px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+.upg-preset-chip.active { background: linear-gradient(180deg, #ffd27a, var(--foil)); color: #12251f; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255,255,255,.5); }
+.upg-preset-chip:disabled, .upg-preset-pct:disabled { opacity: .5; }
+.upg-preset-pct { flex: 1 1 90px; min-width: 0; padding: 7px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); color: #fff; font-size: 13px; }
 .pick-tools { position: relative; margin-bottom: 12px; }
 .pick-search { width: 100%; height: 46px; padding: 0 44px 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--felt-2); color: var(--snow); font-size: 15px; outline: none; }
 .pick-search:focus { border-color: var(--foil); }
