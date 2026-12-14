@@ -4,7 +4,7 @@ import { fmt } from "../lib/format";
 import { tg } from "../telegram";
 import { Glyph, Ton } from "../ui/Icons";
 import Sheet from "../ui/Sheet";
-import { useTonConnectUI, useTonWallet } from "@tonconnect/ui-react";
+import { TonConnectUIProvider, useTonConnectUI, useTonWallet } from "@tonconnect/ui-react";
 
 type Method = "stars" | "ton";
 
@@ -13,19 +13,21 @@ const TON_AMOUNTS = [1, 2, 5, 10];
 
 const delay = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-export default function DepositModal({
-  telegramId,
-  starsPerTon,
-  tonEnabled,
-  onClose,
-  onCredited,
-}: {
+type DepositModalProps = {
   telegramId: number;
   starsPerTon: number;
   tonEnabled: boolean;
   onClose: () => void;
   onCredited: (wallet: Wallet) => void;
-}) {
+};
+
+function DepositModalInner({
+  telegramId,
+  starsPerTon,
+  tonEnabled,
+  onClose,
+  onCredited,
+}: DepositModalProps) {
   const [method, setMethod] = useState<Method | null>(null);
   const [amount, setAmount] = useState(500);
   const [amountInput, setAmountInput] = useState("500");
@@ -355,5 +357,17 @@ export default function DepositModal({
         </div>
       )}
     </Sheet>
+  );
+}
+
+// TonConnect-провайдер живёт внутри лениво загружаемой модалки, а не в main:
+// тяжёлая библиотека кошелька не попадает в стартовый бандл приложения.
+export default function DepositModal(props: DepositModalProps) {
+  return (
+    <TonConnectUIProvider
+      manifestUrl={`${window.location.origin}/tonconnect-manifest.json`}
+    >
+      <DepositModalInner {...props} />
+    </TonConnectUIProvider>
   );
 }

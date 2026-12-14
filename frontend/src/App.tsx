@@ -7,15 +7,17 @@ import CasesPage from "./pages/CasesPage";
 import GamesPage from "./pages/GamesPage";
 import FriendsPage from "./pages/FriendsPage";
 import ProfilePage from "./pages/ProfilePage";
-import CaseModal from "./modals/CaseModal";
-import DepositModal from "./modals/DepositModal";
-import AdminModal from "./modals/AdminModal";
-import InfoModal, { type Transaction } from "./modals/InfoModal";
-import PromoModal from "./modals/PromoModal";
+import type { Transaction } from "./modals/InfoModal";
 import BrandIntro from "./ui/BrandIntro";
 import AccessDenied from "./ui/AccessDenied";
 
-// Lazy load games — reduce initial bundle
+// Lazy load games & modals — не тащить их в стартовый бандл:
+// модалки открываются по действию пользователя, игры — по табу.
+const CaseModal = lazy(() => import("./modals/CaseModal"));
+const DepositModal = lazy(() => import("./modals/DepositModal"));
+const AdminModal = lazy(() => import("./modals/AdminModal"));
+const InfoModal = lazy(() => import("./modals/InfoModal"));
+const PromoModal = lazy(() => import("./modals/PromoModal"));
 const UpgradeGame = lazy(() => import("./games/UpgradeGame"));
 const CraftGame = lazy(() => import("./games/CraftGame"));
 const RocketGame = lazy(() => import("./games/RocketGame"));
@@ -353,43 +355,55 @@ export default function App() {
       )}
 
       {caseId && (
-        <CaseModal
-          caseId={caseId}
-          telegramId={getTelegramId()}
-          balance={balance}
-          starsPerTon={starsPerTon}
-          globalReturnFactor={globalReturnFactor}
-          onClose={() => setCaseId(null)}
-          onDeposit={() => (setCaseId(null), setDepositOpen(true))}
-          onCredited={refreshWallet}
-        />
+        <Suspense fallback={null}>
+          <CaseModal
+            caseId={caseId}
+            telegramId={getTelegramId()}
+            balance={balance}
+            starsPerTon={starsPerTon}
+            globalReturnFactor={globalReturnFactor}
+            onClose={() => setCaseId(null)}
+            onDeposit={() => (setCaseId(null), setDepositOpen(true))}
+            onCredited={refreshWallet}
+          />
+        </Suspense>
       )}
       {depositOpen && (
-        <DepositModal
-          telegramId={getTelegramId()}
-          starsPerTon={starsPerTon}
-          tonEnabled={tonEnabled}
-          onClose={() => setDepositOpen(false)}
-          onCredited={applyWallet}
-        />
+        <Suspense fallback={null}>
+          <DepositModal
+            telegramId={getTelegramId()}
+            starsPerTon={starsPerTon}
+            tonEnabled={tonEnabled}
+            onClose={() => setDepositOpen(false)}
+            onCredited={applyWallet}
+          />
+        </Suspense>
       )}
       {adminOpen && (
-        <AdminModal
-          telegramId={getTelegramId()}
-          starsPerTon={starsPerTon}
-          onClose={() => setAdminOpen(false)}
-          onChanged={refreshWallet}
-        />
+        <Suspense fallback={null}>
+          <AdminModal
+            telegramId={getTelegramId()}
+            starsPerTon={starsPerTon}
+            onClose={() => setAdminOpen(false)}
+            onChanged={refreshWallet}
+          />
+        </Suspense>
       )}
       {promoOpen && (
-        <PromoModal
-          telegramId={getTelegramId()}
-          starsPerTon={starsPerTon}
-          onClose={() => setPromoOpen(false)}
-          onActivated={refreshWallet}
-        />
+        <Suspense fallback={null}>
+          <PromoModal
+            telegramId={getTelegramId()}
+            starsPerTon={starsPerTon}
+            onClose={() => setPromoOpen(false)}
+            onActivated={refreshWallet}
+          />
+        </Suspense>
       )}
-      {info && <InfoModal title={info} onClose={() => setInfo(null)} transactions={transactions} />}
+      {info && (
+        <Suspense fallback={null}>
+          <InfoModal title={info} onClose={() => setInfo(null)} transactions={transactions} />
+        </Suspense>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
