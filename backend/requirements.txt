@@ -8,3 +8,4 @@ tonsdk>=1.0.15
 telethon>=1.36,<2
 slowapi>=0.1.9
 redis>=5.0
+sentry-sdk>=2.0,<3.0

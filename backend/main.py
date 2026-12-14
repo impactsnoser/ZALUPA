@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -58,6 +59,37 @@ from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, ro
 MARGIN_COEF = 0.92          # маржа 8%
 RNG_PRECISION = 1_000_000   # точность броска
 
+log = logging.getLogger(__name__)
+
+
+def _init_sentry() -> bool:
+    """Опциональный Sentry: работает только если задан SENTRY_DSN.
+
+    Без DSN (локально/CI) — полный no-op. Ошибки инициализации не должны
+    ронять старт приложения.
+    """
+    dsn = os.getenv("SENTRY_DSN", "").strip()
+    if not dsn:
+        return False
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.fastapi import FastApiIntegration
+
+        sentry_sdk.init(
+            dsn=dsn,
+            integrations=[FastApiIntegration()],
+            traces_sample_rate=0.0,
+            environment=(
+                os.getenv("SENTRY_ENVIRONMENT")
+                or os.getenv("RAILWAY_ENVIRONMENT")
+                or "production"
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 — Sentry не критичен для старта
+        log.warning("sentry init failed: %s", exc)
+        return False
+    return True
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -74,6 +106,8 @@ async def lifespan(app: FastAPI):
     await gift_userbot.stop()
     await close_db()
 
+
+_init_sentry()
 
 app = FastAPI(title="Gifts Mini App API", lifespan=lifespan)
 
