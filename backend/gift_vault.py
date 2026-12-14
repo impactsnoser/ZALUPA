@@ -182,7 +182,13 @@ def _normalize_owned_gift(owned: dict) -> dict | None:
             "can_be_transferred": bool(owned.get("can_be_transferred", kind == "unique")),
             "transfer_star_count": int(owned.get("transfer_star_count") or 0),
             "next_transfer_date": _ts_to_datetime(owned.get("next_transfer_date")),
-            "raw_json": json.dumps(owned, ensure_ascii=False),
+            # В owned от userbot лежит живой Telethon-объект "saved" —
+            # он не JSON-сериализуем и в БД не нужен, выкидываем его.
+            "raw_json": json.dumps(
+                {k: v for k, v in owned.items() if k != "saved"},
+                ensure_ascii=False,
+                default=str,
+            ),
         }
 
     # --- Bot API формат ---
