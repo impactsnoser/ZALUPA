@@ -278,11 +278,13 @@ async def test_deliver_uses_vault_gift(session):
         status="reserved",
     )
     session.get.return_value = vg
+    connection = MagicMock()
+    connection.id = "business_conn_1"
 
     # Мокаем telegram_bot.transfer_business_gift
     with patch("gift_vault.telegram_bot.transfer_business_gift", new=AsyncMock()):
         status = await gift_vault._deliver(
-            session, withdrawal, "business", None, recipient_id=123,
+            session, withdrawal, "business", connection, recipient_id=123,
             recipient_username=None,
         )
 
@@ -296,6 +298,11 @@ async def test_deliver_uses_vault_gift(session):
 
 async def test_sync_vault_stock_upserts(session):
     """Синхронизация создаёт новые и обновляет существующие записи."""
+    # Новых подарков в локальной БД нет; список всех VaultGift пуст.
+    session.scalar.return_value = None
+    all_result = MagicMock()
+    all_result.all.return_value = []
+    session.scalars.return_value = all_result
     # Мокаем backend
     with patch("gift_vault.backend", new=AsyncMock(return_value=("business", None))):
         with patch(
@@ -331,7 +338,9 @@ async def test_reconcile_marks_delivered_when_gift_gone(session):
     )
     result = MagicMock()
     result.all.return_value = [vg]
-    session.scalars.return_value = result
+    uncertain_result = MagicMock()
+    uncertain_result.all.return_value = []
+    session.scalars.side_effect = [result, uncertain_result]
 
     with patch("gift_vault.backend", new=AsyncMock(return_value=("business", None))):
         with patch(
@@ -353,7 +362,9 @@ async def test_reconcile_frees_reserved_when_gift_gone_with_inventory(session):
     )
     result = MagicMock()
     result.all.return_value = [vg]
-    session.scalars.return_value = result
+    uncertain_result = MagicMock()
+    uncertain_result.all.return_value = []
+    session.scalars.side_effect = [result, uncertain_result]
 
     with patch("gift_vault.backend", new=AsyncMock(return_value=("business", None))):
         with patch(
@@ -363,6 +374,116 @@ async def test_reconcile_frees_reserved_when_gift_gone_with_inventory(session):
             result = await gift_vault.reconcile(session)
 
     assert result["fixed"] == 1
+    assert vg.status == gift_vault.VAULT_AVAILABLE
+    assert vg.inventory_id is None
+
+
+# ---------------------------------------------------------------------------
+# Регрессии: userbot-формат с живым Telethon-объектом "saved" не должен
+# ронять _normalize_owned_gift (прод падал на json.dumps в raw_json).
+
+def test_normalize_userbot_with_saved_object():
+    import json as _json
+
+    class FakeSaved:
+        pass
+
+    owned = {
+        "kind": "unique",
+        "gift": {"title": "Swiss Watch #42", "base_name": "Swiss Watch"},
+        "owned_gift_id": "123",
+        "next_transfer_date": 0,
+        "transfer_star_count": 0,
+        "msg_id": 123,
+        "slug": "swisswatch-42",
+        "saved": FakeSaved(),
+    }
+    norm = gift_vault._normalize_owned_gift(owned)
+    assert norm is not None
+    assert norm["base_name"] == "Swiss Watch"
+    raw = _json.loads(norm["raw_json"])  # не должно падать
+    assert "saved" not in raw
+
+
+# ---------------------------------------------------------------------------
+# Регрессии: предметы из очереди вывода залочены от апгрейда/продажи/крафта
+
+async def test_locked_inventory_ids_from_withdrawals_and_reserved(session):
+    session.scalars = AsyncMock(side_effect=[[5], [7]])
+    locked = await gift_vault.locked_inventory_ids(session, [5, 7, 9])
+    assert locked == {5, 7}
+
+
+async def test_locked_inventory_ids_empty_input(session):
+    assert await gift_vault.locked_inventory_ids(session, []) == set()
+    session.scalars.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Отмена заявки игроком: только queued, резерв возвращается в банк
+
+async def test_cancel_withdrawal_queued_releases_gift(session):
+    wd = MagicMock()
+    wd.status = gift_vault.WITHDRAWAL_QUEUED
+    wd.vault_gift_id = 42
+    session.scalar.return_value = wd
+    vg = VaultGift(
+        owned_gift_id="g1", kind="unique", base_name="Swiss Watch",
+        status="reserved", inventory_id=100,
+    )
+    session.get.return_value = vg
+
+    cancelled, error = await gift_vault.cancel_withdrawal(session, 1, user_id=10)
+    assert error is None
+    assert cancelled is wd
+    assert wd.status == gift_vault.WITHDRAWAL_CANCELLED
+    assert vg.status == gift_vault.VAULT_AVAILABLE
+    assert vg.inventory_id is None
+
+
+async def test_cancel_withdrawal_processing_rejected(session):
+    wd = MagicMock()
+    wd.status = gift_vault.WITHDRAWAL_PROCESSING
+    wd.vault_gift_id = None
+    session.scalar.return_value = wd
+
+    cancelled, error = await gift_vault.cancel_withdrawal(session, 1, user_id=10)
+    assert cancelled is wd
+    assert error is not None
+    assert wd.status == gift_vault.WITHDRAWAL_PROCESSING
+
+
+async def test_cancel_withdrawal_not_found(session):
+    session.scalar.return_value = None
+    cancelled, error = await gift_vault.cancel_withdrawal(session, 404, user_id=10)
+    assert cancelled is None
+    assert error is None
+
+
+# ---------------------------------------------------------------------------
+# Регрессия: заявка, чей предмет исчез из инвентаря, отменяется сама
+# и освобождает резерв вместо второй доставки
+
+async def test_deliver_cancels_when_item_gone(session):
+    wd = MagicMock()
+    wd.vault_gift_id = 42
+    wd.user_id = 1
+    wd.gift_name = "Swiss Watch"
+    wd.inventory_id = 100
+    wd.attempts = 0
+    vg = VaultGift(
+        owned_gift_id="g1", kind="unique", base_name="Swiss Watch",
+        can_be_transferred=True, transfer_star_count=0,
+        next_transfer_date=None, status="reserved", inventory_id=100,
+    )
+    session.get.return_value = vg
+    session.scalar.return_value = None  # предмета в инвентаре больше нет
+
+    status = await gift_vault._deliver(
+        session, wd, "userbot", None, recipient_id=123, recipient_username="player",
+    )
+    assert status == gift_vault.WITHDRAWAL_FAILED
+    assert "не в инвентаре" in wd.detail
     assert vg.status == gift_vault.VAULT_AVAILABLE
     assert vg.inventory_id is None
 
