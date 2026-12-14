@@ -720,6 +720,8 @@ async def _vault_help_text(session: AsyncSession) -> str:
 
 
 ADD_PROMO_PREFIX = "/add_promo"
+DELETE_PROMO_PREFIX = "/del_promo"
+PROMO_LIST_COMMANDS = {"/promos", "/promo_list"}
 
 
 def _parse_promo_duration(raw: str) -> timedelta | None:
@@ -793,7 +795,9 @@ async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
             "Например: /add_promo_OPEN_24h_10000_10\n"
             "Это код OPEN, срок 24 часа, 10 000 активаций, 10 TON.\n"
             "Срок: 24h (часы) или 7d (дни)\n"
-            "Или: /add_promo OPEN 24h 10000 10"
+            "Или: /add_promo OPEN 24h 10000 10\n"
+            "Список кодов: /promos\n"
+            "Удалить код: /del_promo КОД"
         )
 
     code, uses, ton, duration = parsed
@@ -828,6 +832,62 @@ async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
         f"Промокод {code} создан: {uses} активаций по {ton:g} TON "
         f"({amount_stars} ⭐), действует {valid}."
     )
+
+
+def _parse_del_promo_command(text: str) -> str | None:
+    """Достаёт код из /del_promo_КОД или /del_promo КОД."""
+    parts = text.split()
+    if not parts or not parts[0].lower().startswith(DELETE_PROMO_PREFIX):
+        return None
+    if len(parts) >= 2:
+        code = parts[1]
+    else:
+        code = parts[0][len(DELETE_PROMO_PREFIX):].strip("_").strip()
+    return code.upper()[:64] or None
+
+
+async def _delete_promo(session: AsyncSession, code: str) -> str:
+    async with session.begin():
+        promo = await session.scalar(
+            select(PromoCode).where(PromoCode.code == code).with_for_update()
+        )
+        if promo is None:
+            return f"Промокод {code} не найден."
+        uses_total = promo.uses_total
+        used = promo.uses_total - promo.uses_left
+        await session.delete(promo)
+    return f"Промокод {code} удалён (использовано {used} из {uses_total})."
+
+
+async def _list_promos(session: AsyncSession) -> str:
+    rows = (
+        await session.execute(
+            select(PromoCode).order_by(PromoCode.created_at.desc()).limit(50)
+        )
+    ).scalars().all()
+    if not rows:
+        return "Промокодов нет. Создать: /add_promo_КОД_СРОК_АКТИВАЦИИ_ТОН"
+
+    now = datetime.now(timezone.utc)
+    lines = ["Промокоды:"]
+    for promo in rows:
+        expires_at = promo.expires_at
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if promo.uses_left <= 0:
+            status = f"закончился ({promo.uses_total})"
+        elif expires_at is not None and expires_at <= now:
+            status = f"истёк, осталось {promo.uses_left} из {promo.uses_total}"
+        else:
+            until = (
+                f"до {expires_at:%d.%m.%Y %H:%M} UTC"
+                if expires_at is not None
+                else "бессрочный"
+            )
+            status = f"{promo.uses_left} из {promo.uses_total}, {until}"
+        ton = promo.amount_stars / STARS_PER_TON
+        lines.append(f"{promo.code} — {ton:g} TON, {status}")
+    return "\n".join(lines)
 
 
 @router.post(WEBHOOK_PATH)
@@ -915,17 +975,34 @@ async def telegram_webhook(
         raw_text = str(message.get("text") or "").strip()
         sender_id = int((message.get("from") or {}).get("id") or 0)
 
-        if raw_text.lower().startswith(ADD_PROMO_PREFIX):
+        lower_text = raw_text.lower()
+        command_token = lower_text.split()[0].split("@", 1)[0] if lower_text else ""
+        is_promo_command = (
+            command_token.startswith(ADD_PROMO_PREFIX)
+            or command_token.startswith(DELETE_PROMO_PREFIX)
+            or command_token in PROMO_LIST_COMMANDS
+        )
+        if is_promo_command:
             if sender_id not in ADMIN_IDS:
                 return {"ok": True}
             try:
-                reply = await _create_promo(session, raw_text, sender_id)
+                if lower_text.startswith(ADD_PROMO_PREFIX):
+                    reply = await _create_promo(session, raw_text, sender_id)
+                elif lower_text.startswith(DELETE_PROMO_PREFIX):
+                    code = _parse_del_promo_command(raw_text)
+                    reply = (
+                        await _delete_promo(session, code)
+                        if code
+                        else "Формат: /del_promo КОД"
+                    )
+                else:
+                    reply = await _list_promos(session)
                 await telegram_bot.send_message(sender_id, reply)
             except Exception as exc:  # noqa: BLE001 — вебхук не должен падать
-                log.warning("add_promo failed: %s", exc)
+                log.warning("promo command failed: %s", exc)
             return {"ok": True}
 
-        text = raw_text.lower()
+        text = lower_text
         sender = sender_id
         if text in {"/start", "/bank", "банк", "бanc", "вывод"} and int(sender or 0) == int(
             TELEGRAM_VAULT_OWNER_ID or 0
