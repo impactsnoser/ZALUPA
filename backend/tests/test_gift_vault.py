@@ -487,3 +487,39 @@ async def test_deliver_cancels_when_item_gone(session):
     assert vg.status == gift_vault.VAULT_AVAILABLE
     assert vg.inventory_id is None
 
+
+# ---------------------------------------------------------------------------
+# Уведомление игроку о результате вывода в бота
+
+async def test_notify_result_delivered_sends_message():
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        await gift_vault._notify_result(123, "Swiss Watch", gift_vault.WITHDRAWAL_DELIVERED, None)
+    assert send.call_count == 1
+    chat_id, text = send.call_args.args
+    assert chat_id == 123
+    assert "Swiss Watch" in text
+
+
+async def test_notify_result_failed_includes_detail():
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        await gift_vault._notify_result(
+            123, "Swiss Watch", gift_vault.WITHDRAWAL_FAILED, "платная передача"
+        )
+    assert "платная передача" in send.call_args.args[1]
+
+
+async def test_notify_result_queued_sends_nothing():
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        await gift_vault._notify_result(123, "Swiss Watch", gift_vault.WITHDRAWAL_QUEUED, None)
+    send.assert_not_called()
+
+
+async def test_notify_result_swallows_send_errors():
+    send = AsyncMock(side_effect=RuntimeError("bot down"))
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        # Не должно бросать: уведомление не роняет проход очереди.
+        await gift_vault._notify_result(123, "Swiss Watch", gift_vault.WITHDRAWAL_DELIVERED, None)
+

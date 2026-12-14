@@ -816,6 +816,32 @@ async def _deliver(
     return WITHDRAWAL_DELIVERED
 
 
+async def _notify_result(
+    telegram_id: int, gift_name: str, status: str, detail: str | None
+) -> None:
+    """Сообщить игроку в бота итог вывода (доставлено/ошибка).
+
+    Вызывать только после commit: иначе можно уведомить о результате,
+    который транзакция откатит. Ошибки отправки глушим — уведомление
+    не должно ронять проход очереди.
+    """
+    if status == WITHDRAWAL_DELIVERED:
+        text = f"🎁 Подарок «{gift_name}» доставлен вам в Telegram."
+    elif status == WITHDRAWAL_FAILED:
+        reason = (detail or "Попробуйте ещё раз из приложения.")[:300]
+        text = (
+            f"⚠️ Не удалось доставить подарок «{gift_name}».\n"
+            f"{reason}\n"
+            "Подробности — в профиле приложения, раздел инвентаря."
+        )
+    else:
+        return
+    try:
+        await telegram_bot.send_message(int(telegram_id), text)
+    except Exception as exc:  # noqa: BLE001 — уведомление не критично
+        log.warning("vault: notify %s failed: %s", telegram_id, exc)
+
+
 # ---------------------------------------------------------------- проход очереди
 
 async def run_pass(limit: int = BATCH_SIZE) -> dict:
@@ -880,6 +906,10 @@ async def run_pass(limit: int = BATCH_SIZE) -> dict:
                         recipient_username,
                     )
                     await session.commit()
+                    if status in (WITHDRAWAL_DELIVERED, WITHDRAWAL_FAILED):
+                        await _notify_result(
+                            int(recipient_id), claimed.gift_name, status, claimed.detail
+                        )
                 except Exception:  # noqa: BLE001 — одна заявка не роняет проход
                     await session.rollback()
                     log.exception("vault: заявка %s не обработана", withdrawal.id)
@@ -932,6 +962,10 @@ async def process_one(withdrawal_id: int) -> str | None:
                 recipient_username,
             )
             await session.commit()
+            if status in (WITHDRAWAL_DELIVERED, WITHDRAWAL_FAILED):
+                await _notify_result(
+                    int(recipient_id), claimed.gift_name, status, claimed.detail
+                )
         except Exception:  # noqa: BLE001 — заявка останется в очереди
             await session.rollback()
             log.exception("vault: заявка %s не обработана сразу", withdrawal_id)
