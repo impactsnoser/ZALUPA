@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -112,6 +112,42 @@ def test_parse_promo_command_spaced_with_bot_suffix():
 
 def test_parse_promo_command_rejects_bad_duration():
     assert wallet._parse_promo_command("/add_promo_OPEN_24_100_10") is None
+
+
+# ---------------------------------------------------------------------------
+# Приветствие на /start
+
+def test_welcome_text_plain_and_referred():
+    plain = wallet._welcome_text("Иван", referred=False)
+    assert "Иван" in plain
+    assert "PresentKlein" in plain
+    assert "пригласил друг" not in plain
+
+    referred = wallet._welcome_text("", referred=True)
+    assert "пригласил друг" in referred
+
+
+def test_welcome_markup(monkeypatch):
+    monkeypatch.setattr(wallet, "WEBAPP_URL", "https://example.com/app")
+    markup = wallet._welcome_markup()
+    assert markup["inline_keyboard"][0][0]["web_app"]["url"] == "https://example.com/app"
+    monkeypatch.setattr(wallet, "WEBAPP_URL", "")
+    assert wallet._welcome_markup() is None
+
+
+async def test_send_welcome_uses_referral_state(session, monkeypatch):
+    monkeypatch.setattr(wallet, "WEBAPP_URL", "https://example.com/app")
+    user = MagicMock()
+    user.referred_by = 42
+    session.scalar.return_value = user
+    sent = AsyncMock()
+    with patch.object(wallet.telegram_bot, "send_message", new=sent):
+        await wallet._send_welcome(session, 777, "Иван")
+    assert sent.call_count == 1
+    chat_id, text = sent.call_args.args
+    assert chat_id == 777
+    assert "пригласил друг" in text
+    assert sent.call_args.kwargs["reply_markup"] is not None
 
 
 def test_parse_promo_duration_bounds():

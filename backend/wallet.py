@@ -41,6 +41,7 @@ from config import (
     TONCENTER_BASE,
     TON_DEPOSIT_ADDRESS,
     TON_DEPOSIT_TTL_SECONDS,
+    WEBAPP_URL,
 )
 from database import (
     LiveWin,
@@ -894,6 +895,53 @@ async def _list_promos(session: AsyncSession) -> str:
     return "\n".join(lines)
 
 
+def _welcome_text(first_name: str, referred: bool) -> str:
+    """Текст приветствия на /start в боте."""
+    name = (first_name or "").strip()
+    lines = [
+        f"👋 Привет{', ' + name if name else ''}! Добро пожаловать в PresentKlein.",
+        "",
+        "🎁 Кейсы с настоящими NFT-подарками, битвы кейсов, апгрейд, крафт, мины и ракета — всё внутри приложения.",
+        "💎 Баланс в Stars и TON: пополняйте прямо в приложении.",
+        f"👥 Приглашайте друзей и получайте {REFERRAL_PERCENT}% с каждого их пополнения бонусом.",
+        "🎁 Выигрыш можно продать за звёзды или вывести настоящим подарком в Telegram.",
+    ]
+    if referred:
+        lines.append("")
+        lines.append("🎉 Вас пригласил друг — спасибо ему за наводку!")
+    lines.append("")
+    lines.append("Нажмите кнопку ниже, чтобы открыть приложение 👇")
+    return "\n".join(lines)
+
+
+def _welcome_markup() -> dict | None:
+    """Кнопка открытия Mini App; None, если URL приложения не настроен."""
+    if not WEBAPP_URL:
+        return None
+    return {
+        "inline_keyboard": [
+            [{"text": "🎁 Открыть PresentKlein", "web_app": {"url": WEBAPP_URL}}]
+        ]
+    }
+
+
+async def _send_welcome(session: AsyncSession, sender_id: int, first_name: str) -> None:
+    """Приветственное письмо на /start (с учётом реферальной привязки)."""
+    referred = False
+    try:
+        user = await session.scalar(
+            select(User).where(User.telegram_id == sender_id)
+        )
+        referred = bool(user and user.referred_by)
+    except Exception:  # noqa: BLE001 — приветствие не должно падать из-за БД
+        referred = False
+    await telegram_bot.send_message(
+        sender_id,
+        _welcome_text(first_name, referred),
+        reply_markup=_welcome_markup(),
+    )
+
+
 @router.post(WEBHOOK_PATH)
 async def telegram_webhook(
     request: Request,
@@ -1022,6 +1070,17 @@ async def telegram_webhook(
                 await telegram_bot.send_message(int(sender), await _vault_help_text(session))
             except telegram_bot.BotApiError as exc:
                 log.warning("vault help: %s", exc)
+            return {"ok": True}
+
+        if command_token == "/start":
+            try:
+                await _send_welcome(
+                    session,
+                    sender_id,
+                    str((message.get("from") or {}).get("first_name") or ""),
+                )
+            except telegram_bot.BotApiError as exc:
+                log.warning("welcome: %s", exc)
             return {"ok": True}
 
     successful_payment = (message or {}).get("successful_payment")

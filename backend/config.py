@@ -166,3 +166,9 @@ VAULT_RESERVE_REQUIRED = _env_int("VAULT_RESERVE_REQUIRED", 1) == 1
 CORS_ORIGINS = tuple(
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
 ) or ("*",)
+
+# URL Mini App для кнопки в приветственном сообщении бота (/start).
+# По умолчанию — первый http-origin из CORS_ORIGINS.
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/") or next(
+    (o.rstrip("/") for o in CORS_ORIGINS if o.startswith("http")), ""
+)

@@ -116,9 +116,14 @@ async def get_business_account_gifts(
     return result if isinstance(result, dict) else {}
 
 
-async def send_message(chat_id: int, text: str) -> None:
-    """Простое сообщение в чат: подсказки владельцу банка."""
-    await _call("sendMessage", {"chat_id": chat_id, "text": text})
+async def send_message(
+    chat_id: int, text: str, reply_markup: dict | None = None
+) -> None:
+    """Простое сообщение в чат: подсказки владельцу банка, уведомления."""
+    payload: dict = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    await _call("sendMessage", payload)
 
 
 async def is_subscribed(channel_username: str, user_id: int) -> bool:
