@@ -274,6 +274,31 @@ export interface AdminActionEntry {
   created_at: string | null;
 }
 
+export interface RtpGame {
+  id: string;
+  title: string;
+  bets_stars: number;
+  payouts_stars: number;
+  rtp: number | null;
+  plan_rtp: number | null;
+  rounds: number;
+  win_rate?: number | null;
+  plan_win_rate?: number | null;
+}
+
+export interface RtpReport {
+  days: number;
+  since: string;
+  return_factor: number;
+  totals: {
+    bets_stars: number;
+    payouts_stars: number;
+    rtp: number | null;
+    house_stars: number;
+  };
+  games: RtpGame[];
+}
+
 export interface CraftTier {
   multiplier: number;
   chance: number;
@@ -697,6 +722,8 @@ export const api = {
     request<{ actions: AdminActionEntry[] }>(
       `/api/admin/actions?telegram_id=${telegramId}&limit=${limit}`,
     ),
+  adminRtp: (telegramId: number, days: number) =>
+    request<RtpReport>(`/api/admin/rtp?telegram_id=${telegramId}&days=${days}`),
   setGlobalReturnFactor: (telegramId: number, factor: number) =>
     request<{ ok: boolean; global_return_factor: number }>(
       `/api/admin/settings/global-return-factor?telegram_id=${telegramId}`,

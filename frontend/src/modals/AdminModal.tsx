@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AdminActionEntry, type AdminCaseSetting, type AdminUser, type VaultStatus } from "../api";
+import {
+  api,
+  type AdminActionEntry,
+  type AdminCaseSetting,
+  type AdminUser,
+  type RtpReport,
+  type VaultStatus,
+} from "../api";
 
 function accessLabel(hasAccess: boolean) {
   return hasAccess ? "Доступ есть ✅" : "Доступ закрыт 🔒";
@@ -63,6 +70,9 @@ export default function AdminModal({
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [actions, setActions] = useState<AdminActionEntry[] | null>(null);
   const [logBusy, setLogBusy] = useState(false);
+  const [rtp, setRtp] = useState<RtpReport | null>(null);
+  const [rtpBusy, setRtpBusy] = useState(false);
+  const tonRate = starsPerTon ?? 100;
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -99,6 +109,18 @@ export default function AdminModal({
   useEffect(() => {
     void loadVault();
   }, [loadVault]);
+
+  async function loadRtp(days: number) {
+    setRtpBusy(true);
+    setError("");
+    try {
+      setRtp(await api.adminRtp(telegramId, days));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось посчитать экономику");
+    } finally {
+      setRtpBusy(false);
+    }
+  }
 
   async function toggleLog() {
     if (actions !== null) {
@@ -651,6 +673,100 @@ export default function AdminModal({
               ))}
             </div>
           ))}
+      </section>
+
+      <section className="admin-block">
+        <h3 className="admin-title">Экономика</h3>
+        <p className="fine">
+          Фактический возврат против плана. Return factor берётся текущий; RTP кейсов
+          считается по базовым шансам, без учёта фактора.
+        </p>
+        <div className="admin-chips">
+          {[
+            { days: 1, label: "24 часа" },
+            { days: 7, label: "7 дней" },
+            { days: 30, label: "30 дней" },
+          ].map((period) => (
+            <button
+              key={period.days}
+              type="button"
+              className={`admin-chip${rtp?.days === period.days ? " active" : ""}`}
+              onClick={() => void loadRtp(period.days)}
+              disabled={rtpBusy}
+            >
+              {period.label}
+            </button>
+          ))}
+        </div>
+        {rtpBusy && <p className="fine">Считаю…</p>}
+        {rtp && (
+          <>
+            <div className="admin-user">
+              <div className="admin-user-head">
+                <b>Итого</b>
+                <span className="admin-tag">
+                  {rtp.totals.rtp != null ? `${(rtp.totals.rtp * 100).toFixed(1)}%` : "—"}
+                </span>
+              </div>
+              <div className="admin-row">
+                <span className="admin-label">Оборот</span>
+                <span>{fmt(rtp.totals.bets_stars / tonRate)} TON</span>
+              </div>
+              <div className="admin-row">
+                <span className="admin-label">Выплаты</span>
+                <span>{fmt(rtp.totals.payouts_stars / tonRate)} TON</span>
+              </div>
+              <div className="admin-row">
+                <span className="admin-label">Профит</span>
+                <span>{fmt(rtp.totals.house_stars / tonRate)} TON</span>
+              </div>
+              <div className="admin-row">
+                <span className="admin-label">Return factor</span>
+                <span>×{fmt(rtp.return_factor)}</span>
+              </div>
+            </div>
+            <div className="admin-users">
+              {rtp.games.map((game) => (
+                <div key={game.id} className="admin-user">
+                  <div className="admin-user-head">
+                    <b>{game.title}</b>
+                    <span className="admin-tag">
+                      {game.rtp != null ? `${(game.rtp * 100).toFixed(1)}%` : "—"}
+                    </span>
+                  </div>
+                  <div className="admin-row">
+                    <span className="admin-label">Оборот</span>
+                    <span>{fmt(game.bets_stars / tonRate)} TON</span>
+                  </div>
+                  <div className="admin-row">
+                    <span className="admin-label">Выплаты</span>
+                    <span>{fmt(game.payouts_stars / tonRate)} TON</span>
+                  </div>
+                  <div className="admin-row">
+                    <span className="admin-label">План</span>
+                    <span>
+                      {game.plan_rtp != null
+                        ? `${(game.plan_rtp * 100).toFixed(1)}%`
+                        : game.plan_win_rate != null
+                          ? `винрейт ${(game.plan_win_rate * 100).toFixed(1)}%`
+                          : "—"}
+                    </span>
+                  </div>
+                  {game.id === "upgrade" && game.win_rate != null && (
+                    <div className="admin-row">
+                      <span className="admin-label">Винрейт</span>
+                      <span>{(game.win_rate * 100).toFixed(1)}%</span>
+                    </div>
+                  )}
+                  <div className="admin-row">
+                    <span className="admin-label">Раундов</span>
+                    <span>{game.rounds}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </section>
     </Sheet>
   );
