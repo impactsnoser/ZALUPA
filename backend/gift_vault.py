@@ -69,6 +69,7 @@ WITHDRAWAL_PROCESSING = "processing"
 WITHDRAWAL_DELIVERED = "delivered"
 WITHDRAWAL_FAILED = "failed"
 WITHDRAWAL_UNCERTAIN = "uncertain"
+WITHDRAWAL_CANCELLED = "cancelled"
 
 _worker_task: asyncio.Task | None = None
 _pass_lock = asyncio.Lock()
@@ -586,6 +587,43 @@ async def enqueue(
     return withdrawal
 
 
+async def cancel_withdrawal(
+    session: AsyncSession, withdrawal_id: int, user_id: int
+) -> tuple[GiftWithdrawal | None, str | None]:
+    """Отменить заявку игрока, пока она ждёт в очереди (queued).
+
+    Возвращает (заявка, None) при успехе, (None, None) если заявки нет или
+    она не принадлежит пользователю, (заявка, текст) если отменить уже нельзя.
+    Зарезервированный подарок возвращается в available, предмет инвентаря
+    разлочивается и снова доступен для апгрейда/продажи/крафта.
+    """
+    withdrawal = await session.scalar(
+        select(GiftWithdrawal)
+        .where(
+            GiftWithdrawal.id == withdrawal_id,
+            GiftWithdrawal.user_id == user_id,
+        )
+        .with_for_update()
+    )
+    if withdrawal is None:
+        return None, None
+    if withdrawal.status != WITHDRAWAL_QUEUED:
+        return withdrawal, (
+            "Отменить можно только заявку, которая ещё ждёт в очереди. "
+            f"Текущий статус: {withdrawal.status}."
+        )
+    if withdrawal.vault_gift_id:
+        vault_gift = await session.get(VaultGift, withdrawal.vault_gift_id)
+        if vault_gift is not None and vault_gift.status == VAULT_RESERVED:
+            await release_gift(session, vault_gift)
+            vault_gift.reserved_at = None
+    withdrawal.status = WITHDRAWAL_CANCELLED
+    withdrawal.detail = None
+    withdrawal.next_attempt_at = None
+    await session.flush()
+    return withdrawal, None
+
+
 async def _claim(session: AsyncSession, withdrawal_id: int) -> GiftWithdrawal | None:
     """Занять строку очереди. Вернуть её или None, если занята/ждёт."""
     now = datetime.now(timezone.utc)
@@ -1083,6 +1121,7 @@ async def user_withdrawals(session: AsyncSession, user_id: int) -> list[dict]:
     )
     return [
         {
+            "id": row.id,
             "inventory_id": row.inventory_id,
             "gift_name": row.gift_name,
             "status": row.status,

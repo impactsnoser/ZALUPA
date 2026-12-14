@@ -138,6 +138,7 @@ export default function ProfilePage({
   const [sellBusy, setSellBusy] = useState<Set<number>>(new Set());
   const [sellAllBusy, setSellAllBusy] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState<Set<number>>(new Set());
+  const [cancelBusy, setCancelBusy] = useState<Set<number>>(new Set());
   const [withdrawals, setWithdrawals] = useState<Record<number, WithdrawalInfo>>({});
   const [bankReady, setBankReady] = useState<boolean | null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(true);
@@ -272,6 +273,30 @@ export default function ProfilePage({
       if (/TELEGRAM_VAULT_OWNER_ID|не подключ/.test(message)) setBankReady(false);
     } finally {
       setWithdrawBusy((cur) => {
+        const next = new Set(cur);
+        next.delete(item.inventory_id);
+        return next;
+      });
+    }
+  };
+
+  const handleCancelWithdraw = async (item: InventoryItem, withdrawal: WithdrawalInfo) => {
+    if (withdrawal.id == null) return;
+    setCancelBusy((cur) => new Set([...cur, item.inventory_id]));
+    try {
+      const result = await api.cancelWithdrawal(telegramId, withdrawal.id);
+      // Оптимистично разлочиваем предмет, затем сверяемся с сервером.
+      setWithdrawals((cur) => ({
+        ...cur,
+        [item.inventory_id]: { ...withdrawal, status: result.status as WithdrawalInfo["status"] },
+      }));
+      alert(result.message);
+      void loadWithdrawals();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Не удалось отменить вывод");
+      void loadWithdrawals();
+    } finally {
+      setCancelBusy((cur) => {
         const next = new Set(cur);
         next.delete(item.inventory_id);
         return next;
@@ -483,6 +508,9 @@ export default function ProfilePage({
                         {withdrawal?.status === "uncertain" && (
                           <span className="inventory-queue bad">Результат передачи неизвестен — сверяем с банком</span>
                         )}
+                        {withdrawal?.status === "cancelled" && (
+                          <span className="inventory-queue">Вывод отменён</span>
+                        )}
                       </div>
                       <div className="inventory-card-actions">
                         <button
@@ -503,6 +531,15 @@ export default function ProfilePage({
                               : queued
                                 ? "В очереди…"
                                 : "Получить"}
+                          </button>
+                        )}
+                        {withdrawal?.status === "queued" && withdrawal.id != null && (
+                          <button
+                            className="inventory-action sell"
+                            onClick={() => handleCancelWithdraw(item, withdrawal)}
+                            disabled={cancelBusy.has(item.inventory_id)}
+                          >
+                            {cancelBusy.has(item.inventory_id) ? "…" : "Отменить вывод"}
                           </button>
                         )}
                       </div>

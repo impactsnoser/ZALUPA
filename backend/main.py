@@ -658,6 +658,35 @@ async def get_withdrawals(
     }
 
 
+@app.post("/api/inventory/withdrawals/{withdrawal_id}/cancel")
+@limiter.limit("10/minute")
+async def cancel_withdrawal(
+    request: Request,
+    withdrawal_id: int,
+    user: User = Depends(get_user_with_access),
+    session: AsyncSession = Depends(get_session),
+):
+    """Отменить свою заявку на вывод, пока она ждёт в очереди.
+
+    Предмет остаётся в инвентаре и снова доступен для апгрейда/продажи,
+    зарезервированный подарок банка возвращается в сток.
+    """
+    withdrawal, error = await gift_vault.cancel_withdrawal(
+        session, withdrawal_id, user.id
+    )
+    if withdrawal is None:
+        raise HTTPException(status_code=404, detail="Заявка на вывод не найдена")
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    await session.commit()
+    return {
+        "id": withdrawal.id,
+        "status": withdrawal.status,
+        "inventory_id": withdrawal.inventory_id,
+        "message": "Вывод отменён: подарок снова доступен в инвентаре.",
+    }
+
+
 def _display_upgrade_roll(
     roll: float, chance: float, display_chance: float, is_win: bool
 ) -> float:

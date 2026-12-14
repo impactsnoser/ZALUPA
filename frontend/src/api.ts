@@ -189,10 +189,12 @@ export type WithdrawalStatus =
   | "delivered"
   | "failed"
   | "uncertain"
+  | "cancelled"
   | "pending"
   | "waiting";
 
 export interface WithdrawalInfo {
+  id?: number;
   inventory_id: number;
   gift_name: string;
   status: WithdrawalStatus;
@@ -709,6 +711,11 @@ export const api = {
     }),
   getWithdrawals: (telegramId: number) =>
     request<WithdrawalsResponse>(`/api/inventory/withdrawals/${telegramId}`),
+  cancelWithdrawal: (telegramId: number, withdrawalId: number) =>
+    request<{ id: number; status: string; inventory_id: number; message: string }>(
+      `/api/inventory/withdrawals/${withdrawalId}/cancel?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
   getVaultStatus: (telegramId: number) =>
     request<VaultStatus>(`/api/admin/vault?telegram_id=${telegramId}`),
   runVault: (telegramId: number) =>
