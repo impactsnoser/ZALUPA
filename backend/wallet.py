@@ -755,13 +755,15 @@ def _parse_promo_command(text: str) -> tuple[str, int, float, timedelta] | None:
     срок, активации и TON, а всё перед ними — код.
     """
     parts = text.split()
-    if not parts or not parts[0].lower().startswith(ADD_PROMO_PREFIX):
+    # В группах Telegram дописывает @бот к команде: /add_promo_...@Bot.
+    head = parts[0].split("@", 1)[0] if parts else ""
+    if not head or not head.lower().startswith(ADD_PROMO_PREFIX):
         return None
 
     if len(parts) >= 5:
         code, duration_raw, uses_raw, ton_raw = parts[1], parts[2], parts[3], parts[4]
     else:
-        rest = parts[0][len(ADD_PROMO_PREFIX):].strip("_")
+        rest = head[len(ADD_PROMO_PREFIX):].strip("_")
         if len(parts) == 4 and rest:
             # /add_promo_КОД 24h 10000 10 — код слитно с командой.
             code, duration_raw, uses_raw, ton_raw = rest, parts[1], parts[2], parts[3]
@@ -837,12 +839,13 @@ async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
 def _parse_del_promo_command(text: str) -> str | None:
     """Достаёт код из /del_promo_КОД или /del_promo КОД."""
     parts = text.split()
-    if not parts or not parts[0].lower().startswith(DELETE_PROMO_PREFIX):
+    head = parts[0].split("@", 1)[0] if parts else ""
+    if not head or not head.lower().startswith(DELETE_PROMO_PREFIX):
         return None
     if len(parts) >= 2:
         code = parts[1]
     else:
-        code = parts[0][len(DELETE_PROMO_PREFIX):].strip("_").strip()
+        code = head[len(DELETE_PROMO_PREFIX):].strip("_").strip()
     return code.upper()[:64] or None
 
 
