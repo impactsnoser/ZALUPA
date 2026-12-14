@@ -534,6 +534,7 @@ async def join_battle(
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
 ):
+    battle_notify: tuple[int, str, str] | None = None
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
@@ -593,7 +594,19 @@ async def join_battle(
             battle.finished_at = datetime.now(timezone.utc)
             _add_transaction(session, owner, amount=0, kind="case_battle_result", label="Битва кейсов: победа" if winner_id == owner.id else ("Битва кейсов: ничья" if winner_id is None else "Битва кейсов"), reference=f"battle:{battle.id}")
             _add_transaction(session, user, amount=0, kind="case_battle_result", label="Битва кейсов: победа" if winner_id == user.id else ("Битва кейсов: ничья" if winner_id is None else "Битва кейсов"), reference=f"battle:{battle.id}")
+            battle_notify = (
+                int(owner.telegram_id),
+                str(case["title"]),
+                f"@{user.username}" if user.username else "другой игрок",
+            )
             view = await _battle_view(session, battle, req.telegram_id)
+    if battle_notify:
+        creator_tid, case_title, opponent_label = battle_notify
+        await telegram_bot.notify_user(
+            creator_tid,
+            f"⚔️ В вашу битву кейсов «{case_title}» присоединился {opponent_label} — "
+            "битва разыграна. Результат смотрите в приложении.",
+        )
     return view
 
 

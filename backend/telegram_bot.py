@@ -126,6 +126,14 @@ async def send_message(
     await _call("sendMessage", payload)
 
 
+async def notify_user(chat_id: int, text: str) -> None:
+    """DM игроку без падения вызывающего кода при недоступности бота."""
+    try:
+        await send_message(chat_id, text)
+    except Exception as exc:  # noqa: BLE001 — уведомление не критично
+        log.warning("notify %s failed: %s", chat_id, exc)
+
+
 async def is_subscribed(channel_username: str, user_id: int) -> bool:
     """Проверяет подписку пользователя на канал через getChatMember.
 

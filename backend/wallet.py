@@ -193,24 +193,26 @@ def _add_transaction(
 
 async def _credit_referral(
     session: AsyncSession, user: User, payment: Payment
-) -> None:
+) -> tuple[int, int, str | None] | None:
     """Начисляет пригласившему процент с пополнения друга.
 
     Вызывается только из `_credit_payment`, который сам гарантирует
     однократное зачисление платежа — отдельная защита не нужна.
+    Возвращает (telegram_id пригласившего, бонус, username друга) для DM
+    уведомления после коммита или None, если бонуса не было.
     """
     if not user.referred_by or REFERRAL_PERCENT <= 0:
-        return
+        return None
 
     bonus = payment.amount_stars * REFERRAL_PERCENT // 100
     if bonus <= 0:
-        return
+        return None
 
     referrer = await session.scalar(
         select(User).where(User.id == user.referred_by).with_for_update()
     )
     if referrer is None or referrer.id == user.id:
-        return
+        return None
 
     referrer.balance_stars += bonus
     _add_transaction(
@@ -222,21 +224,46 @@ async def _credit_referral(
         reference=f"payment:{payment.id}",
     )
     _cache_invalidate(referrer.telegram_id)
+    return int(referrer.telegram_id), int(bonus), user.username or None
+
+
+async def _notify_deposit(info: dict) -> None:
+    """DM о зачислении депозита (+ реферальный бонус пригласившему).
+
+    Вызывать только ПОСЛЕ коммита транзакции начисления.
+    """
+    await telegram_bot.notify_user(
+        int(info["telegram_id"]),
+        f"💎 Пополнение зачислено: +{info['amount_stars']} ⭐\n"
+        "Баланс уже обновлён в приложении.",
+    )
+    referral = info.get("referral")
+    if referral:
+        ref_tid, bonus, friend_username = referral
+        who = f"@{friend_username}" if friend_username else "ваш друг"
+        await telegram_bot.notify_user(
+            int(ref_tid),
+            f"👥 Реферальный бонус: +{bonus} ⭐ с пополнения {who}.",
+        )
 
 
 async def _credit_payment(
     session: AsyncSession, payment: Payment, external_id: str | None
-) -> None:
-    """Зачисляет оплаченный счёт ровно один раз."""
+) -> dict | None:
+    """Зачисляет оплаченный счёт ровно один раз.
+
+    Возвращает данные для DM-уведомления после коммита или None,
+    если платёж уже был зачислен / пользователь не найден.
+    """
     if payment.status == "paid":
-        return
+        return None
 
     user = await session.scalar(
         select(User).where(User.id == payment.user_id).with_for_update()
     )
     if user is None:
         log.error("Платёж %s: пользователь %s не найден", payment.id, payment.user_id)
-        return
+        return None
 
     user.balance_stars += payment.amount_stars
     payment.status = "paid"
@@ -257,8 +284,13 @@ async def _credit_payment(
         label=label,
         reference=payment.payload,
     )
-    await _credit_referral(session, user, payment)
+    referral_info = await _credit_referral(session, user, payment)
     _cache_invalidate(user.telegram_id)
+    return {
+        "telegram_id": int(user.telegram_id),
+        "amount_stars": int(payment.amount_stars),
+        "referral": referral_info,
+    }
 
 
 def _is_expired(payment: Payment) -> bool:
@@ -1093,6 +1125,7 @@ async def telegram_webhook(
         if currency != "XTR":
             log.warning("Неожиданная валюта платежа: %s", currency)
 
+        deposit_notify: dict | None = None
         async with session.begin():
             payment = await session.scalar(
                 select(Payment)
@@ -1109,7 +1142,9 @@ async def telegram_webhook(
                     payment.amount_native,
                 )
             else:
-                await _credit_payment(session, payment, charge_id)
+                deposit_notify = await _credit_payment(session, payment, charge_id)
+        if deposit_notify:
+            await _notify_deposit(deposit_notify)
 
     return {"ok": True}
 
@@ -1246,8 +1281,10 @@ async def get_tonconnect_deposit(
     if transfer:
         payment = await session.get(Payment, payment_id, with_for_update=True)
         if payment and payment.status == "pending":
-            await _credit_payment(session, payment, transfer["hash"])
+            deposit_notify = await _credit_payment(session, payment, transfer["hash"])
             await session.commit()
+            if deposit_notify:
+                await _notify_deposit(deposit_notify)
         return {"status": "credited", "balance_stars": user.balance_stars}
     return {"status": "pending"}
 
@@ -1303,8 +1340,10 @@ async def check_ton_deposit(
 
     payment = await session.get(Payment, req.payment_id, with_for_update=True)
     if payment is not None and payment.status != "paid":
-        await _credit_payment(session, payment, transfer["hash"])
+        deposit_notify = await _credit_payment(session, payment, transfer["hash"])
         await session.commit()
+        if deposit_notify:
+            await _notify_deposit(deposit_notify)
         user = await _user_by_telegram_id(session, req.telegram_id)
 
     return {

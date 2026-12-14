@@ -33,8 +33,31 @@ def session():
 async def test_credit_payment_skips_already_paid(session):
     payment = MagicMock()
     payment.status = "paid"
-    await wallet._credit_payment(session, payment, external_id="ext-1")
+    result = await wallet._credit_payment(session, payment, external_id="ext-1")
+    assert result is None
     session.scalar.assert_not_called()
+
+
+async def test_notify_deposit_sends_deposit_and_referral():
+    notify = AsyncMock()
+    with patch.object(wallet.telegram_bot, "notify_user", new=notify):
+        await wallet._notify_deposit(
+            {"telegram_id": 555, "amount_stars": 250, "referral": (999, 25, "friend")}
+        )
+    assert notify.call_count == 2
+    first_chat, first_text = notify.call_args_list[0].args
+    assert first_chat == 555 and "250" in first_text
+    second_chat, second_text = notify.call_args_list[1].args
+    assert second_chat == 999 and "@friend" in second_text and "25" in second_text
+
+
+async def test_notify_deposit_without_referral_sends_one():
+    notify = AsyncMock()
+    with patch.object(wallet.telegram_bot, "notify_user", new=notify):
+        await wallet._notify_deposit(
+            {"telegram_id": 555, "amount_stars": 250, "referral": None}
+        )
+    assert notify.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -55,8 +78,10 @@ async def test_credit_referral_pays_percent(session, monkeypatch):
     payment.id = 77
     payment.amount_stars = 1000
 
-    await wallet._credit_referral(session, user, payment)
+    referral_info = await wallet._credit_referral(session, user, payment)
 
+    assert referral_info[0] == 999
+    assert referral_info[1] == 100
     assert referrer.balance_stars == 100
     tx = session.add.call_args.args[0]
     assert tx.kind == "referral"
