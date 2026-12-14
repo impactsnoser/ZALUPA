@@ -148,6 +148,13 @@ VAULT_TRANSFER_STAR_LIMIT = max(0, _env_int("VAULT_TRANSFER_STAR_LIMIT", 0))
 # Как часто синхронизировать сток банка с локальной таблицей VaultGift (сек).
 VAULT_SYNC_INTERVAL_SECONDS = max(60, _env_int("VAULT_SYNC_INTERVAL_SECONDS", 300))
 
+# Алерты админам в бота о проблемах банка (мёртвая сессия, зависшая очередь,
+# всплеск failed, низкий баланс Stars, пустой сток при живой очереди).
+# Получатели — DIGEST_CHAT_IDS. VAULT_LOW_STARS_THRESHOLD — порог баланса
+# Stars аккаунта-банка, ниже которого приходит предупреждение.
+VAULT_ALERTS_ENABLED = _env_int("VAULT_ALERTS_ENABLED", 1) == 1
+VAULT_LOW_STARS_THRESHOLD = max(0, _env_int("VAULT_LOW_STARS_THRESHOLD", 100))
+
 # Требовать ли наличие подарка в банке в момент выигрыша NFT.
 # 1 = не выдавать NFT, если нет в банке (вернуть звёзды / другой приз).
 # 0 = выдавать из каталога, резервировать при выводе (старое поведение).

@@ -523,3 +523,53 @@ async def test_notify_result_swallows_send_errors():
         # Не должно бросать: уведомление не роняет проход очереди.
         await gift_vault._notify_result(123, "Swiss Watch", gift_vault.WITHDRAWAL_DELIVERED, None)
 
+
+# ---------------------------------------------------------------------------
+# Алерты админам: троттлинг и детект мёртвой сессии
+
+async def test_send_alert_throttles_same_key(monkeypatch):
+    monkeypatch.setattr(gift_vault, "DIGEST_CHAT_IDS", {111})
+    monkeypatch.setattr(gift_vault, "_alert_last_sent", {})
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        assert await gift_vault._send_alert("session_dead", "текст") is True
+        # Второй такой же алерт в пределах часа не уходит.
+        assert await gift_vault._send_alert("session_dead", "текст") is False
+        # Другой ключ — уходит.
+        assert await gift_vault._send_alert("low_stars", "текст") is True
+    assert send.call_count == 2
+
+
+async def test_send_alert_no_recipients(monkeypatch):
+    monkeypatch.setattr(gift_vault, "DIGEST_CHAT_IDS", set())
+    monkeypatch.setattr(gift_vault, "_alert_last_sent", {})
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send):
+        assert await gift_vault._send_alert("session_dead", "текст") is False
+    send.assert_not_called()
+
+
+async def test_check_alerts_detects_dead_session(session):
+    # stuck=0, failed=0, pending=0, available=0 — проблем кроме сессии нет.
+    session.scalar = AsyncMock(side_effect=[0, 0, 0, 0])
+    send_alert = AsyncMock(return_value=True)
+    with patch("gift_vault.backend", new=AsyncMock(return_value=(None, None))), \
+        patch.object(gift_vault, "_send_alert", new=send_alert):
+        sent = await gift_vault.check_vault_alerts(
+            session,
+            "The authorization key (session file) was used under two "
+            "different IP addresses simultaneously",
+        )
+    assert sent.get("session_dead") is True
+    assert send_alert.call_args.args[0] == "session_dead"
+
+
+async def test_check_alerts_quiet_when_healthy(session):
+    session.scalar = AsyncMock(side_effect=[0, 0, 0, 0])
+    send_alert = AsyncMock(return_value=True)
+    with patch("gift_vault.backend", new=AsyncMock(return_value=(None, None))), \
+        patch.object(gift_vault, "_send_alert", new=send_alert):
+        sent = await gift_vault.check_vault_alerts(session, None)
+    assert sent == {}
+    send_alert.assert_not_called()
+

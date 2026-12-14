@@ -219,6 +219,17 @@ async def stock(force: bool = False) -> list[dict]:
     return out
 
 
+async def stars_balance() -> int | None:
+    """Баланс Telegram Stars аккаунта-банка; None — не удалось узнать."""
+    try:
+        result = await _call(
+            functions.payments.GetStarsStatusRequest(peer=types.InputPeerSelf())
+        )
+    except UserbotError:
+        return None
+    return int(getattr(result, "balance", 0) or 0)
+
+
 async def _resolve_peer(recipient: str | int):
     client = await _get_client()
     try:

@@ -34,7 +34,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import gift_userbot
 import telegram_bot
 from config import (
+    DIGEST_CHAT_IDS,
     TELEGRAM_VAULT_OWNER_ID,
+    VAULT_ALERTS_ENABLED,
+    VAULT_LOW_STARS_THRESHOLD,
     VAULT_TRANSFER_STAR_LIMIT,
     VAULT_SYNC_INTERVAL_SECONDS,
     VAULT_RESERVE_REQUIRED,
@@ -973,6 +976,168 @@ async def process_one(withdrawal_id: int) -> str | None:
         return status
 
 
+# ---------------------------------------------------------------- алерты админам
+
+# Троттлинг алертов по ключу (in-memory): однотипное предупреждение не чаще
+# раза в час, чтобы мёртвая сессия не спамила админов каждые 6 секунд.
+ALERT_THROTTLE_SECONDS = 3600
+_alert_last_sent: dict[str, float] = {}
+
+# Очередь считается зависшей, если заявка ждёт дольше этого.
+QUEUE_STUCK_MINUTES = 30
+# Всплеск failed: столько failed за последний час — уже аномалия.
+FAILED_SPIKE_THRESHOLD = 5
+FAILED_SPIKE_WINDOW = timedelta(hours=1)
+
+_SESSION_DEAD_MARKERS = (
+    "authorization key",
+    "two different ip",
+    "session file",
+    "not authorized",
+    "сессия userbot не авторизована",
+    "auth_key",
+)
+
+
+async def _send_alert(key: str, text: str) -> bool:
+    """Отправить алерт получателям DIGEST_CHAT_IDS с троттлингом по ключу."""
+    if not VAULT_ALERTS_ENABLED or not DIGEST_CHAT_IDS:
+        return False
+    now = time.monotonic()
+    if now - _alert_last_sent.get(key, 0.0) < ALERT_THROTTLE_SECONDS:
+        return False
+    _alert_last_sent[key] = now
+    sent = False
+    for chat_id in sorted(DIGEST_CHAT_IDS):
+        try:
+            await telegram_bot.send_message(chat_id, text)
+            sent = True
+        except Exception as exc:  # noqa: BLE001 — один получатель не блокирует остальных
+            log.warning("vault alert to %s failed: %s", chat_id, exc)
+    return sent
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+async def _count_where(session: AsyncSession, stmt) -> int:
+    return int(await session.scalar(stmt) or 0)
+
+
+async def check_vault_alerts(
+    session: AsyncSession, stock_error: str | None = None
+) -> dict[str, bool]:
+    """Проверить здоровье банка и послать алерты админам при проблемах.
+
+    Вызывается воркером после очередной синхронизации стока. Каждая
+    проверка изолирована: падение одной не должно ломать остальные.
+    Возвращает {ключ_алерта: отправлен}.
+    """
+    sent: dict[str, bool] = {}
+    now = datetime.now(timezone.utc)
+
+    # Мёртвая сессия userbot (ключ отозван Telegram за два IP одновременно).
+    err_lc = (stock_error or "").casefold()
+    if any(marker in err_lc for marker in _SESSION_DEAD_MARKERS):
+        sent["session_dead"] = await _send_alert(
+            "session_dead",
+            "🚨 Банк подарков недоступен: Telegram отозвал сессию userbot.\n"
+            f"Ошибка: {stock_error}\n"
+            "Перевыпустите TELEGRAM_USER_SESSION (backend/userbot_login.py) "
+            "и замените переменную в Railway. Сессия должна использоваться "
+            "только одним процессом и с одного места.",
+        )
+
+    # Зависшая очередь: заявки queued старше порога.
+    try:
+        stuck_cutoff = now - timedelta(minutes=QUEUE_STUCK_MINUTES)
+        stuck_count = await _count_where(
+            session,
+            select(func.count(GiftWithdrawal.id)).where(
+                GiftWithdrawal.status == WITHDRAWAL_QUEUED,
+                GiftWithdrawal.created_at < stuck_cutoff,
+            ),
+        )
+        if stuck_count:
+            oldest = _aware(
+                await session.scalar(
+                    select(GiftWithdrawal.created_at)
+                    .where(GiftWithdrawal.status == WITHDRAWAL_QUEUED)
+                    .order_by(GiftWithdrawal.created_at.asc())
+                    .limit(1)
+                )
+            )
+            age_min = (
+                int((now - oldest).total_seconds() // 60) if oldest else QUEUE_STUCK_MINUTES
+            )
+            sent["queue_stuck"] = await _send_alert(
+                "queue_stuck",
+                f"⏳ Зависшая очередь вывода: {stuck_count} заяв(ки) ждут "
+                f"больше {QUEUE_STUCK_MINUTES} мин (самая старая — {age_min} мин).",
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("vault alert check: queue_stuck failed")
+
+    # Всплеск неудачных доставок за последний час.
+    try:
+        failed_recent = await _count_where(
+            session,
+            select(func.count(GiftWithdrawal.id)).where(
+                GiftWithdrawal.status == WITHDRAWAL_FAILED,
+                GiftWithdrawal.updated_at >= now - FAILED_SPIKE_WINDOW,
+            ),
+        )
+        if failed_recent >= FAILED_SPIKE_THRESHOLD:
+            sent["failed_spike"] = await _send_alert(
+                "failed_spike",
+                f"⚠️ Всплеск ошибок вывода: {failed_recent} failed за последний час "
+                f"(порог {FAILED_SPIKE_THRESHOLD}). Смотрите детали заявок в админ-панели.",
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("vault alert check: failed_spike failed")
+
+    # Пустой сток при живой очереди: доставлять просто нечем.
+    try:
+        pending = await _count_where(
+            session,
+            select(func.count(GiftWithdrawal.id)).where(
+                GiftWithdrawal.status.in_((WITHDRAWAL_QUEUED, WITHDRAWAL_PROCESSING))
+            ),
+        )
+        available = await _count_where(
+            session,
+            select(func.count(VaultGift.id)).where(VaultGift.status == VAULT_AVAILABLE),
+        )
+        if pending > 0 and available == 0:
+            sent["empty_stock"] = await _send_alert(
+                "empty_stock",
+                f"📦 В банке нет доступных подарков, а в очереди {pending} заяв(ки) "
+                "на вывод. Пополните сток аккаунта-банка.",
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("vault alert check: empty_stock failed")
+
+    # Низкий баланс Stars на аккаунте-банке (только userbot-бэкенд).
+    try:
+        backend_name, _connection = await backend(session)
+        if backend_name == "userbot":
+            balance = await gift_userbot.stars_balance()
+            if balance is not None and balance < VAULT_LOW_STARS_THRESHOLD:
+                sent["low_stars"] = await _send_alert(
+                    "low_stars",
+                    f"⭐ На аккаунте-банке мало Stars: {balance} "
+                    f"(порог предупреждения {VAULT_LOW_STARS_THRESHOLD}). "
+                    "Платные передачи могут остановиться.",
+                )
+    except Exception:  # noqa: BLE001
+        log.exception("vault alert check: low_stars failed")
+
+    return sent
+
+
 # ---------------------------------------------------------------- воркер
 
 async def worker_loop() -> None:
@@ -987,7 +1152,13 @@ async def worker_loop() -> None:
             if now - _last_sync >= VAULT_SYNC_INTERVAL_SECONDS:
                 try:
                     async with SessionLocal() as session:
-                        await sync_vault_stock(session)
+                        sync_result = await sync_vault_stock(session)
+                        try:
+                            await check_vault_alerts(
+                                session, sync_result.get("error") or None
+                            )
+                        except Exception:  # noqa: BLE001 — алерты не роняют воркер
+                            log.exception("vault alert check failed")
                 finally:
                     # И при ошибке: иначе при мёртвом userbot синк будет
                     # долбить Telegram каждые POLL_SECONDS, а не по интервалу.
