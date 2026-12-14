@@ -77,6 +77,17 @@ def _cache_set(user_id: int, wallet: dict) -> None:
     _wallet_cache[user_id] = (wallet, time.time())
 
 
+def _require_admin(user: User) -> None:
+    """Защита ручного начисления/списания: только админы.
+
+    Эти эндпоинты остались от клиентских игр и не используются фронтендом.
+    Без проверки любой авторизованный игрок мог начислить себе баланс.
+    """
+
+    if not (bool(user.is_admin) or int(user.telegram_id) in ADMIN_IDS):
+        raise HTTPException(status_code=403, detail="Доступно только администраторам")
+
+
 def _cache_invalidate(user_id: int) -> None:
     _wallet_cache.pop(user_id, None)
 
@@ -407,10 +418,11 @@ async def spend(
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
 ):
-    """Списывает ставку с баланса (для клиентских игр)."""
+    """Ручное списание с баланса. Только для админов."""
 
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+        _require_admin(user)
         if user.balance_stars < req.amount_stars:
             raise HTTPException(status_code=400, detail="Недостаточно средств")
         user.balance_stars -= req.amount_stars
@@ -437,10 +449,11 @@ async def credit(
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
 ):
-    """Зачисляет выигрыш на баланс (для клиентских игр)."""
+    """Ручное начисление баланса. Только для админов."""
 
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+        _require_admin(user)
         user.balance_stars += req.amount_stars
         _add_transaction(
             session,
