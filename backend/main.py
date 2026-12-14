@@ -65,7 +65,7 @@ async def lifespan(app: FastAPI):
     await seed_db()
     await configure_webhook()
     # Автоматический вывод подарков из банка: очередь разбирается фоном.
-    gift_vault.start_worker()
+    await gift_vault.start_worker()
     # Дневная сводка админу в бота.
     await daily_digest.start_worker()
     yield
