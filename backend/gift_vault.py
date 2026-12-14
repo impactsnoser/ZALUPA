@@ -426,6 +426,41 @@ async def bind_gift_to_inventory(
     await session.flush()
 
 
+# Статусы заявок, при которых предмет уже обещан выводом и не должен
+# расходоваться в апгрейде/продаже/крафте (иначе заявка потом доставит
+# второй подарок за уже потраченный предмет).
+ACTIVE_WITHDRAWAL_STATUSES = (
+    WITHDRAWAL_QUEUED,
+    WITHDRAWAL_PROCESSING,
+    WITHDRAWAL_UNCERTAIN,
+)
+
+
+async def locked_inventory_ids(
+    session: AsyncSession, inventory_ids: list[int]
+) -> set[int]:
+    """Предметы, залоченные под вывод: активная заявка или reserved-привязка."""
+    if not inventory_ids:
+        return set()
+    locked = set(
+        await session.scalars(
+            select(GiftWithdrawal.inventory_id).where(
+                GiftWithdrawal.inventory_id.in_(inventory_ids),
+                GiftWithdrawal.status.in_(ACTIVE_WITHDRAWAL_STATUSES),
+            )
+        )
+    )
+    locked.update(
+        await session.scalars(
+            select(VaultGift.inventory_id).where(
+                VaultGift.inventory_id.in_(inventory_ids),
+                VaultGift.status == VAULT_RESERVED,
+            )
+        )
+    )
+    return {item_id for item_id in locked if item_id is not None}
+
+
 # ---------------------------------------------------------------- реконциляция
 
 async def reconcile(session: AsyncSession) -> dict:
@@ -599,6 +634,29 @@ async def _deliver(
     vault_gift = None
     if withdrawal.vault_gift_id:
         vault_gift = await session.get(VaultGift, withdrawal.vault_gift_id)
+
+    # Предмет мог исчезнуть из инвентаря (апгрейд/продажа/крафт до фикса
+    # блокировки). Доставлять нечего и нельзя: освобождаем резерв и
+    # закрываем заявку, иначе игрок получит второй подарок за потраченный.
+    item_exists = await session.scalar(
+        select(InventoryItem.id).where(InventoryItem.id == withdrawal.inventory_id)
+    )
+    if item_exists is None:
+        if vault_gift is not None and vault_gift.status == VAULT_RESERVED:
+            await release_gift(session, vault_gift)
+            vault_gift.reserved_at = None
+        withdrawal.status = WITHDRAWAL_FAILED
+        withdrawal.detail = (
+            "Предмет больше не в инвентаре: заявка отменена автоматически."
+        )
+        withdrawal.next_attempt_at = None
+        await session.flush()
+        log.info(
+            "vault: withdrawal %s cancelled — inventory item %s is gone",
+            withdrawal.id,
+            withdrawal.inventory_id,
+        )
+        return WITHDRAWAL_FAILED
 
     if vault_gift is None:
         # Нет зарезервированного подарка — пробуем зарезервировать сейчас

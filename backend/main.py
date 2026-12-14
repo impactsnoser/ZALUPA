@@ -373,6 +373,12 @@ async def sell_inventory_item(
     if item is None:
         raise HTTPException(status_code=404, detail="Предмет не найден в инвентаре")
 
+    if await gift_vault.locked_inventory_ids(session, [item.id]):
+        raise HTTPException(
+            status_code=400,
+            detail="Этот подарок уже стоит в очереди на вывод и не может быть продан",
+        )
+
     value = 0
     if item.gift is not None:
         value = item.gift.price_stars
@@ -426,13 +432,27 @@ async def sell_all_inventory(
     if not items:
         raise HTTPException(status_code=400, detail="Инвентарь уже пуст")
 
+    # Предметы из очереди вывода не продаём — иначе заявка доставит второй подарок.
+    locked_ids = await gift_vault.locked_inventory_ids(
+        session, [item.id for item in items]
+    )
+    sellable = [item for item in items if item.id not in locked_ids]
+    if not sellable:
+        raise HTTPException(
+            status_code=400,
+            detail="Все подарки уже стоят в очереди на вывод и не могут быть проданы",
+        )
+
     sold_stars = 0
-    for item in items:
+    for item in sellable:
         value = item.gift.price_stars if item.gift is not None else (item.prize_value_stars or 0)
         sold_stars += max(1, int(round(value * SELL_COEF)))
 
     await session.execute(
-        delete(InventoryItem).where(InventoryItem.user_id == user.id)
+        delete(InventoryItem).where(
+            InventoryItem.id.in_([item.id for item in sellable]),
+            InventoryItem.user_id == user.id,
+        )
     )
     user.balance_stars += sold_stars
     _add_transaction(
@@ -440,13 +460,13 @@ async def sell_all_inventory(
         user,
         amount=sold_stars,
         kind="inventory_sell",
-        label=f"Продажа всего инвентаря ({len(items)} предметов)",
+        label=f"Продажа всего инвентаря ({len(sellable)} предметов)",
     )
     await session.commit()
 
     _cache_invalidate(user.telegram_id)
     return {
-        "sold_count": len(items),
+        "sold_count": len(sellable),
         "sold_stars": sold_stars,
         "sold_ton": stars_to_ton(sold_stars),
         "balance_stars": user.balance_stars,
@@ -747,6 +767,17 @@ async def upgrade(
             ))
             if len(items) != len(inventory_ids):
                 raise HTTPException(status_code=404, detail="Один или несколько подарков не найдены в инвентаре")
+
+            # Предметы из очереди вывода (или с reserved-привязкой банка)
+            # нельзя тратить в апгрейде: заявка потом доставит второй подарок.
+            if await gift_vault.locked_inventory_ids(session, inventory_ids):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Один из выбранных подарков уже стоит в очереди "
+                        "на вывод и не может быть использован в апгрейде"
+                    ),
+                )
         else:
             items = []
 
@@ -909,6 +940,16 @@ async def _craft_items(
         )
     if any(_craft_item_value(item) <= 0 for item in items):
         raise HTTPException(400, "Один из выбранных предметов нельзя скрафтить")
+    # Предметы из очереди вывода нельзя переплавлять: заявка потом
+    # доставит второй подарок за уже потраченный предмет.
+    if await gift_vault.locked_inventory_ids(session, inventory_ids):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Один из выбранных предметов уже стоит в очереди "
+                "на вывод и не может быть использован в крафте"
+            ),
+        )
     return items
 
 
