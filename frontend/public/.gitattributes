@@ -4,3 +4,7 @@ ton.png -filter -diff -merge -text
 golda-na-goldu.mp3 -filter -diff -merge -text
 snowfall/pickaxe.gif -filter -diff -merge -text
 snowfall/ice-block.png -filter -diff -merge -text
+# Railway не тянет LFS: заставка должна лежать обычным blob, иначе в проде
+# вместо видео приходит 131-байтный указатель.
+brand-intro.mp4 -filter -diff -merge -text
+brand-intro-poster.png -filter -diff -merge -text
