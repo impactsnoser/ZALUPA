@@ -204,6 +204,12 @@ async def health(session: AsyncSession = Depends(get_session)):
         raise HTTPException(status_code=503, detail="База данных недоступна") from exc
     return {
         "status": "ok",
+        # Версия деплоя: Railway кладёт SHA коммита в RAILWAY_GIT_COMMIT_SHA.
+        "version": (
+            os.getenv("RAILWAY_GIT_COMMIT_SHA")
+            or os.getenv("GIT_COMMIT_SHA")
+            or "unknown"
+        )[:12],
         # Диагностика банка без походов в Telegram: видно, подключён ли вывод.
         **await gift_vault.vault_flags(session),
     }

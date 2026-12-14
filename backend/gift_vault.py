@@ -75,6 +75,7 @@ WITHDRAWAL_UNCERTAIN = "uncertain"
 WITHDRAWAL_CANCELLED = "cancelled"
 
 _worker_task: asyncio.Task | None = None
+_worker_last_pass: float = 0.0
 _pass_lock = asyncio.Lock()
 _last_sync: float = 0.0
 
@@ -1142,10 +1143,12 @@ async def check_vault_alerts(
 
 async def worker_loop() -> None:
     """Фоновый воркер: разбирает очередь и периодически синхронизирует сток."""
+    global _worker_last_pass
     log.info("vault worker started (poll=%ss)", POLL_SECONDS)
     while True:
         try:
             await run_pass()
+            _worker_last_pass = time.monotonic()
             # Периодическая синхронизация стока банка
             global _last_sync
             now = time.monotonic()
@@ -1167,6 +1170,7 @@ async def worker_loop() -> None:
             raise
         except Exception:  # noqa: BLE001 — воркер не должен умирать
             log.exception("vault worker pass failed")
+            _worker_last_pass = time.monotonic()
         await asyncio.sleep(POLL_SECONDS)
 
 
@@ -1175,6 +1179,15 @@ async def start_worker() -> asyncio.Task:
     if _worker_task is None or _worker_task.done():
         _worker_task = asyncio.create_task(worker_loop())
     return _worker_task
+
+
+def worker_status() -> dict:
+    """Жив ли фоновый воркер и когда был последний проход (для /api/health)."""
+    alive = _worker_task is not None and not _worker_task.done()
+    ago = (
+        round(time.monotonic() - _worker_last_pass, 1) if _worker_last_pass else None
+    )
+    return {"alive": alive, "last_pass_seconds_ago": ago}
 
 
 async def stop_worker() -> None:
@@ -1290,6 +1303,7 @@ async def vault_status(session: AsyncSession) -> dict:
         "available_gifts": available[:60],
         "stock_error": stock_error,
         "queue": stats,
+        "worker": worker_status(),
         "poll_seconds": POLL_SECONDS,
         "last_sync_at": last_sync_dt.isoformat() if last_sync_dt else None,
         "sync_interval_seconds": VAULT_SYNC_INTERVAL_SECONDS,
@@ -1312,6 +1326,10 @@ async def vault_flags(session: AsyncSession) -> dict:
         "bank_ready": backend_name is not None,
         "queue_pending": stats["pending"],
         "vault_gifts_total": int(vg_total or 0),
+        "worker": worker_status(),
+        "last_sync_seconds_ago": (
+            round(time.monotonic() - _last_sync, 1) if _last_sync else None
+        ),
     }
 
 

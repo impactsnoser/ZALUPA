@@ -564,6 +564,26 @@ async def test_check_alerts_detects_dead_session(session):
     assert send_alert.call_args.args[0] == "session_dead"
 
 
+def test_worker_status_not_started(monkeypatch):
+    monkeypatch.setattr(gift_vault, "_worker_task", None)
+    monkeypatch.setattr(gift_vault, "_worker_last_pass", 0.0)
+    status = gift_vault.worker_status()
+    assert status["alive"] is False
+    assert status["last_pass_seconds_ago"] is None
+
+
+def test_worker_status_running(monkeypatch):
+    task = MagicMock()
+    task.done.return_value = False
+    monkeypatch.setattr(gift_vault, "_worker_task", task)
+    monkeypatch.setattr(
+        gift_vault, "_worker_last_pass", gift_vault.time.monotonic() - 5
+    )
+    status = gift_vault.worker_status()
+    assert status["alive"] is True
+    assert 4.0 <= status["last_pass_seconds_ago"] <= 10.0
+
+
 async def test_check_alerts_quiet_when_healthy(session):
     session.scalar = AsyncMock(side_effect=[0, 0, 0, 0])
     send_alert = AsyncMock(return_value=True)
