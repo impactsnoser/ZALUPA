@@ -420,6 +420,8 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<number[]>([]);
+  const [autoTarget, setAutoTarget] = useState<number | null>(null);
+  const [autoInput, setAutoInput] = useState("");
 
   const polling = useRef(false);
   const multRef = useRef<HTMLSpanElement>(null);
@@ -432,6 +434,8 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const resetRef = useRef(0);
   const shownRef = useRef(1);
   const roundIdRef = useRef(0);
+  const autoTargetRef = useRef<number | null>(null);
+  const autoFiredRef = useRef(false);
   const lastBalanceRef = useRef<number | null>(null);
   const prevStatusRef = useRef<string>("");
 
@@ -441,6 +445,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const canPlaceBet = (status === "waiting" || status === "countdown") && !myBet;
   const myBetTon = myBet ? myBet.bet_stars / perTon : 0;
   betRef.current = myBetTon;
+  autoTargetRef.current = autoTarget;
 
   // История завершённых раундов.
   function loadHistory() {
@@ -471,6 +476,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
             roundIdRef.current = result.round_id;
             resetRef.current += 1;
             frozenRef.current = null;
+            autoFiredRef.current = false;
           }
 
           statusRef.current = result.status;
@@ -487,6 +493,38 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
           } else {
             clockRef.current = null;
             frozenRef.current = null;
+          }
+
+          // Автовывод: серверный множитель достиг цели — забираем сами.
+          // Выплата всё равно считается сервером в момент получения запроса.
+          if (
+            result.status === "flying" &&
+            result.my_bet?.status === "active" &&
+            autoTargetRef.current !== null &&
+            !autoFiredRef.current &&
+            clockRef.current
+          ) {
+            const elapsedNow =
+              clockRef.current.elapsed + (Date.now() - clockRef.current.receivedAtMs) / 1000;
+            const currentMult = multFromElapsed(elapsedNow);
+            if (currentMult >= autoTargetRef.current) {
+              autoFiredRef.current = true;
+              frozenRef.current = currentMult;
+              void api
+                .rocketCashout(telegramId, result.round_id)
+                .then((cash) => {
+                  if (cash.my_bet?.status === "won" && cash.my_bet.payout_stars > 0) {
+                    lastBalanceRef.current = cash.balance_stars;
+                    onBalance(cash.balance_stars, cash.balance_ton);
+                    onChanged();
+                  }
+                  setRound((prev) => (prev ? { ...prev, ...cash } : cash));
+                })
+                .catch(() => {
+                  autoFiredRef.current = false;
+                  frozenRef.current = null;
+                });
+            }
           }
 
           // Баланс меняется только после ставки/выкупа — не дёргаем родителя зря.
@@ -559,6 +597,17 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
     const rounded = Number(Math.min(100_000, Math.max(0.01, next)).toFixed(2));
     setBet(rounded);
     setBetInput(String(rounded));
+  }
+
+  function applyAutoPreset(value: number | null) {
+    setAutoTarget(value);
+    setAutoInput(value === null ? "" : String(value));
+  }
+
+  function editAutoTarget(raw: string) {
+    setAutoInput(raw);
+    const value = Number(raw.replace(",", "."));
+    setAutoTarget(Number.isFinite(value) && value > 1 ? value : null);
   }
 
   function editBet(value: string) {
@@ -657,6 +706,39 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
       )}
 
       {error && <p className="notice bad">{error}</p>}
+
+      {!cashedOut && !lost && (
+        <div className="upg-presets">
+          <div className="upg-presets-head">
+            <span>Автовывод</span>
+            <span>{autoTarget !== null ? `забрать на ×${autoTarget}` : "выкл"}</span>
+          </div>
+          <div className="upg-presets-row">
+            {[1.5, 2, 3, 5, 10].map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={`btn secondary upg-preset-chip${autoTarget === value ? " active" : ""}`}
+                disabled={busy}
+                onClick={() => applyAutoPreset(autoTarget === value ? null : value)}
+              >
+                ×{value}
+              </button>
+            ))}
+            <input
+              className="upg-preset-pct"
+              type="number"
+              inputMode="decimal"
+              min="1.01"
+              step="0.1"
+              placeholder="Свой ×"
+              value={autoInput}
+              disabled={busy}
+              onChange={(event) => editAutoTarget(event.target.value)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Управление ставкой */}
       {canPlaceBet && (

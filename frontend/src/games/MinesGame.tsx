@@ -17,6 +17,8 @@ export default function MinesGame({ balance, starsPerTon, telegramId, onBalance,
   const [bet, setBet] = useState(1);
   const [betInput, setBetInput] = useState("1");
   const [mineCount, setMineCount] = useState(3);
+  const [autoTarget, setAutoTarget] = useState<number | null>(null);
+  const [autoInput, setAutoInput] = useState("");
   const [game, setGame] = useState<ServerMinesGame | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -61,12 +63,29 @@ export default function MinesGame({ balance, starsPerTon, telegramId, onBalance,
       const result = await api.openMine(telegramId, game.session_id, index);
       setGame(result);
       onBalance(result.balance_stars, result.balance_ton);
+      // Автовывод: множитель достиг цели — забираем сразу, не дожидаясь клика.
+      if (result.status === "active" && autoTarget !== null && result.multiplier >= autoTarget) {
+        const cashed = await api.cashoutMines(telegramId, result.session_id);
+        setGame(cashed);
+        onBalance(cashed.balance_stars, cashed.balance_ton);
+      }
       if (result.status !== "active") onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось открыть клетку");
     } finally {
       setBusy(false);
     }
+  }
+
+  function applyAutoPreset(value: number | null) {
+    setAutoTarget(value);
+    setAutoInput(value === null ? "" : String(value));
+  }
+
+  function editAutoTarget(raw: string) {
+    setAutoInput(raw);
+    const value = Number(raw.replace(",", "."));
+    setAutoTarget(Number.isFinite(value) && value > 1 ? value : null);
   }
 
   async function collect() {
@@ -118,6 +137,36 @@ export default function MinesGame({ balance, starsPerTon, telegramId, onBalance,
           <button onClick={() => setMineCount(Math.max(1, mineCount - 1))} disabled={locked || busy} aria-label="Меньше мин">−</button>
           <b>💣 {mineCount}</b>
           <button onClick={() => setMineCount(Math.min(10, mineCount + 1))} disabled={locked || busy} aria-label="Больше мин">+</button>
+        </div>
+      </div>
+      <div className="upg-presets">
+        <div className="upg-presets-head">
+          <span>Автовывод</span>
+          <span>{autoTarget !== null ? `забрать на ×${autoTarget}` : "выкл"}</span>
+        </div>
+        <div className="upg-presets-row">
+          {[1.5, 2, 3, 5].map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`btn secondary upg-preset-chip${autoTarget === value ? " active" : ""}`}
+              disabled={busy}
+              onClick={() => applyAutoPreset(autoTarget === value ? null : value)}
+            >
+              ×{value}
+            </button>
+          ))}
+          <input
+            className="upg-preset-pct"
+            type="number"
+            inputMode="decimal"
+            min="1.01"
+            step="0.1"
+            placeholder="Свой ×"
+            value={autoInput}
+            disabled={busy}
+            onChange={(event) => editAutoTarget(event.target.value)}
+          />
         </div>
       </div>
       {locked && opened > 0 ? (
