@@ -52,7 +52,7 @@ export default function PromoModal({
             className="admin-input"
             value={code}
             onChange={(event) => setCode(event.target.value.toUpperCase())}
-            placeholder="НАПРИМЕР OPEN_24H"
+            placeholder="НАПРИМЕР OPEN"
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}

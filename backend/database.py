@@ -163,6 +163,10 @@ class PromoCode(Base):
     amount_stars: Mapped[int] = mapped_column(Integer, nullable=False)
     uses_total: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     uses_left: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # None — код без срока действия (старые коды до появления срока).
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -723,6 +727,20 @@ async def _migrate_gift_withdrawals(connection) -> None:
         ))
 
 
+async def _migrate_promo_codes(connection) -> None:
+    """Догоняем схему промокодов: срок действия появился позже."""
+    if connection.dialect.name == "postgresql":
+        await connection.execute(text(
+            "ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ"
+        ))
+        return
+    rows = (await connection.execute(text("PRAGMA table_info(promo_codes)"))).all()
+    if "expires_at" not in {row[1] for row in rows}:
+        await connection.execute(text(
+            "ALTER TABLE promo_codes ADD COLUMN expires_at DATETIME"
+        ))
+
+
 async def init_db() -> None:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -730,6 +748,7 @@ async def init_db() -> None:
         await _migrate_users(connection)
         await _migrate_game_return_factor(connection)
         await _migrate_gift_withdrawals(connection)
+        await _migrate_promo_codes(connection)
 
 
 async def seed_db() -> None:

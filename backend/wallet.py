@@ -578,6 +578,16 @@ async def activate_promo(
                 detail="Промокод не найден или активации закончились",
             )
 
+        if promo.expires_at is not None:
+            expires_at = promo.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= datetime.now(timezone.utc):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Срок действия промокода истёк",
+                )
+
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         already = await session.scalar(
             select(PromoActivation.id).where(
@@ -712,29 +722,57 @@ async def _vault_help_text(session: AsyncSession) -> str:
 ADD_PROMO_PREFIX = "/add_promo"
 
 
-def _parse_promo_command(text: str) -> tuple[str, int, float] | None:
-    """Разбирает /add_promo_КОД_АКТИВАЦИИ_ТОН или /add_promo КОД АКТИВАЦИИ ТОН.
+def _parse_promo_duration(raw: str) -> timedelta | None:
+    """Срок вида 24h или 7d.
 
-    Код может содержать подчёркивания, поэтому в слитном варианте числа
-    читаются с конца: последнее — TON, предпоследнее — число активаций.
+    Суффикс обязателен: иначе число активаций и число часов не отличить.
+    """
+    value = raw.strip().lower()
+    if len(value) < 2 or value[-1] not in {"h", "d"}:
+        return None
+    try:
+        amount = int(value[:-1])
+    except ValueError:
+        return None
+    if amount < 1:
+        return None
+    if value[-1] == "d":
+        if amount > 365:
+            return None
+        return timedelta(days=amount)
+    if amount > 365 * 24:
+        return None
+    return timedelta(hours=amount)
+
+
+def _parse_promo_command(text: str) -> tuple[str, int, float, timedelta] | None:
+    """Разбирает /add_promo_КОД_СРОК_АКТИВАЦИИ_ТОН.
+
+    Срок задаётся как 24h (часы) или 7d (дни). Код может содержать
+    подчёркивания, поэтому при слитной записи три последних токена —
+    срок, активации и TON, а всё перед ними — код.
     """
     parts = text.split()
     if not parts or not parts[0].lower().startswith(ADD_PROMO_PREFIX):
         return None
 
-    if len(parts) >= 4:
-        code, uses_raw, ton_raw = parts[1], parts[2], parts[3]
+    if len(parts) >= 5:
+        code, duration_raw, uses_raw, ton_raw = parts[1], parts[2], parts[3], parts[4]
     else:
         rest = parts[0][len(ADD_PROMO_PREFIX):].strip("_")
-        if len(parts) == 3 and rest:
-            # /add_promo_КОД 10000 10 — код слитно с командой.
-            code, uses_raw, ton_raw = rest, parts[1], parts[2]
+        if len(parts) == 4 and rest:
+            # /add_promo_КОД 24h 10000 10 — код слитно с командой.
+            code, duration_raw, uses_raw, ton_raw = rest, parts[1], parts[2], parts[3]
         else:
             pieces = [piece for piece in rest.split("_") if piece]
-            if len(pieces) < 3:
+            if len(pieces) < 4:
                 return None
-            code = "_".join(pieces[:-2])
-            uses_raw, ton_raw = pieces[-2], pieces[-1]
+            code = "_".join(pieces[:-3])
+            duration_raw, uses_raw, ton_raw = pieces[-3], pieces[-2], pieces[-1]
+
+    duration = _parse_promo_duration(duration_raw)
+    if duration is None:
+        return None
 
     try:
         uses = int(uses_raw)
@@ -744,21 +782,25 @@ def _parse_promo_command(text: str) -> tuple[str, int, float] | None:
 
     if not code or uses < 1 or uses > 1_000_000 or ton <= 0 or ton > 100_000:
         return None
-    return code, uses, ton
+    return code, uses, ton, duration
 
 
 async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
     parsed = _parse_promo_command(text)
     if parsed is None:
         return (
-            "Формат: /add_promo_КОД_АКТИВАЦИИ_ТОН\n"
+            "Формат: /add_promo_КОД_СРОК_АКТИВАЦИИ_ТОН\n"
             "Например: /add_promo_OPEN_24h_10000_10\n"
-            "Или: /add_promo OPEN_24h 10000 10"
+            "Это код OPEN, срок 24 часа, 10 000 активаций, 10 TON.\n"
+            "Срок: 24h (часы) или 7d (дни)\n"
+            "Или: /add_promo OPEN 24h 10000 10"
         )
 
-    code, uses, ton = parsed
+    code, uses, ton, duration = parsed
     code = code.upper()[:64]
     amount_stars = max(1, int(round(ton * STARS_PER_TON)))
+    now = datetime.now(timezone.utc)
+    expires_at = now + duration
 
     async with session.begin():
         exists = await session.scalar(
@@ -772,11 +814,20 @@ async def _create_promo(session: AsyncSession, text: str, admin_id: int) -> str:
                 amount_stars=amount_stars,
                 uses_total=uses,
                 uses_left=uses,
+                expires_at=expires_at,
                 created_by=admin_id,
             )
         )
 
-    return f"Промокод {code} создан: {uses} активаций по {ton:g} TON ({amount_stars} ⭐)."
+    hours = int(duration.total_seconds() // 3600)
+    if hours >= 48 and hours % 24 == 0:
+        valid = f"{hours // 24} дн."
+    else:
+        valid = f"{hours} ч"
+    return (
+        f"Промокод {code} создан: {uses} активаций по {ton:g} TON "
+        f"({amount_stars} ⭐), действует {valid}."
+    )
 
 
 @router.post(WEBHOOK_PATH)
