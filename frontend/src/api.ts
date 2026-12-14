@@ -265,6 +265,15 @@ export interface AdminSettings {
   global_return_factor: number;
 }
 
+export interface AdminActionEntry {
+  id: number;
+  admin_telegram_id: number;
+  target_telegram_id: number | null;
+  action: string;
+  detail: string | null;
+  created_at: string | null;
+}
+
 export interface CraftTier {
   multiplier: number;
   chance: number;
@@ -684,6 +693,10 @@ export const api = {
     ),
   adminSettings: (telegramId: number) =>
     request<AdminSettings>(`/api/admin/settings?telegram_id=${telegramId}`),
+  adminActions: (telegramId: number, limit = 50) =>
+    request<{ actions: AdminActionEntry[] }>(
+      `/api/admin/actions?telegram_id=${telegramId}&limit=${limit}`,
+    ),
   setGlobalReturnFactor: (telegramId: number, factor: number) =>
     request<{ ok: boolean; global_return_factor: number }>(
       `/api/admin/settings/global-return-factor?telegram_id=${telegramId}`,

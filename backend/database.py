@@ -130,6 +130,27 @@ class User(Base):
     )
 
 
+class AdminAction(Base):
+    """Журнал действий админ-панели: кто, кому и что изменил.
+
+    Храним telegram_id, а не FK на users: владелец из ADMIN_IDS может ещё
+    не иметь строки в базе, но его действия всё равно должны попадать в лог.
+    """
+
+    __tablename__ = "admin_actions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    admin_telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    target_telegram_id: Mapped[int | None] = mapped_column(
+        BigInteger, index=True, nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
 class Gift(Base):
     __tablename__ = "gifts"
 

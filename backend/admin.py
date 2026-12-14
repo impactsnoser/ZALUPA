@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_IDS, MAX_LUCK
 import gift_vault
-from database import AppSetting, User, get_session
+from database import AdminAction, AppSetting, User, get_session
 from games import CASES
 from game_settings import (
     DEFAULT_GLOBAL_RETURN_FACTOR,
@@ -86,6 +86,27 @@ async def _load_target(session: AsyncSession, telegram_id: int) -> User:
             detail="Игрок не найден. Пусть сначала откроет приложение через Telegram.",
         )
     return target
+
+
+def _log_admin(
+    session: AsyncSession,
+    admin_telegram_id: int,
+    action: str,
+    target_telegram_id: int | None = None,
+    detail: str | None = None,
+) -> None:
+    """Пишет действие в журнал в той же транзакции, что и само изменение."""
+
+    session.add(
+        AdminAction(
+            admin_telegram_id=int(admin_telegram_id),
+            target_telegram_id=(
+                int(target_telegram_id) if target_telegram_id is not None else None
+            ),
+            action=action,
+            detail=detail[:500] if detail else None,
+        )
+    )
 
 
 @router.get("/me")
@@ -159,6 +180,13 @@ async def set_admin_rights(
             raise HTTPException(status_code=400, detail="Нельзя снять админку с себя")
 
     target.is_admin = req.enabled
+    _log_admin(
+        session,
+        telegram_id,
+        "admin",
+        target.telegram_id,
+        "выдан" if req.enabled else "снят",
+    )
     await session.commit()
     return {"ok": True, "user": _user_dict(target)}
 
@@ -186,6 +214,13 @@ async def set_user_access(
         raise HTTPException(status_code=400, detail="Нельзя изменить свой доступ")
 
     target.has_access = req.enabled
+    _log_admin(
+        session,
+        telegram_id,
+        "access",
+        target.telegram_id,
+        "доступ открыт" if req.enabled else "доступ закрыт",
+    )
     await session.commit()
     return {"ok": True, "user": _user_dict(target)}
 
@@ -209,6 +244,13 @@ async def set_user_luck(
     target = await _load_target(session, target_id)
 
     target.luck_multiplier = round(float(req.luck), 2)
+    _log_admin(
+        session,
+        telegram_id,
+        "user_luck",
+        target.telegram_id,
+        f"×{target.luck_multiplier:g}",
+    )
     await session.commit()
     return {"ok": True, "user": _user_dict(target)}
 
@@ -239,6 +281,13 @@ async def add_user_balance(
         kind="admin_credit",
         label=f"Начисление администратором: {req.amount_stars} ⭐",
         reference=f"admin:{admin.telegram_id}" if admin is not None else "admin:env",
+    )
+    _log_admin(
+        session,
+        telegram_id,
+        "balance",
+        target.telegram_id,
+        f"+{req.amount_stars} ⭐",
     )
     await session.commit()
     _cache_invalidate(target.telegram_id)
@@ -306,6 +355,16 @@ async def admin_vault_run(
     """Разобрать очередь вывода прямо сейчас."""
     await _load_admin(session, telegram_id, init_data)
     result = await gift_vault.run_pass(limit=50)
+    _log_admin(
+        session,
+        telegram_id,
+        "vault_run",
+        detail=(
+            f"доставлено {result.get('delivered', 0)}, "
+            f"в очереди {result.get('queued', 0)}"
+        ),
+    )
+    await session.commit()
     return {"ok": True, "processed": result, "status": await gift_vault.vault_status(session)}
 
 
@@ -320,6 +379,8 @@ async def admin_vault_sync(
     """Синхронизировать сток банка с локальной таблицей VaultGift."""
     await _load_admin(session, telegram_id, init_data)
     result = await gift_vault.sync_vault_stock(session)
+    _log_admin(session, telegram_id, "vault_sync")
+    await session.commit()
     return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
 
 
@@ -334,6 +395,8 @@ async def admin_vault_reconcile(
     """Сверять зарезервированные/неопределённые подарки с реальным банком."""
     await _load_admin(session, telegram_id, init_data)
     result = await gift_vault.reconcile(session)
+    _log_admin(session, telegram_id, "vault_reconcile")
+    await session.commit()
     return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
 
 
@@ -353,6 +416,7 @@ async def set_global_return_factor(
         session.add(AppSetting(key=GLOBAL_RETURN_FACTOR_KEY, value=str(value)))
     else:
         setting.value = str(value)
+    _log_admin(session, telegram_id, "return_factor", detail=f"×{value:g}")
     await session.commit()
     return {"ok": True, "global_return_factor": value}
 
@@ -384,6 +448,12 @@ async def set_case_luck(
         session.add(AppSetting(key=key, value=str(round(float(req.luck), 2))))
     else:
         setting.value = str(round(float(req.luck), 2))
+    _log_admin(
+        session,
+        telegram_id,
+        "case_luck",
+        detail=f"{case_id}: ×{round(float(req.luck), 2):g}",
+    )
     await session.commit()
 
     return {
@@ -394,4 +464,33 @@ async def set_case_luck(
             "price": case["price"],
             "luck_multiplier": round(float(req.luck), 2),
         },
+    }
+
+
+@router.get("/actions")
+async def admin_actions_log(
+    telegram_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Последние действия админов: кто, кому, что и когда."""
+    await _load_admin(session, telegram_id, init_data)
+    rows = (
+        await session.scalars(
+            select(AdminAction).order_by(AdminAction.id.desc()).limit(limit)
+        )
+    ).all()
+    return {
+        "actions": [
+            {
+                "id": row.id,
+                "admin_telegram_id": row.admin_telegram_id,
+                "target_telegram_id": row.target_telegram_id,
+                "action": row.action,
+                "detail": row.detail,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
     }

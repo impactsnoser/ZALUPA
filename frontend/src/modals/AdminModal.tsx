@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AdminCaseSetting, type AdminUser, type VaultStatus } from "../api";
+import { api, type AdminActionEntry, type AdminCaseSetting, type AdminUser, type VaultStatus } from "../api";
 
 function accessLabel(hasAccess: boolean) {
   return hasAccess ? "Доступ есть ✅" : "Доступ закрыт 🔒";
@@ -13,6 +13,30 @@ const RETURN_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
 
 function luckLabel(value: number) {
   return value > 1 ? `×${fmt(value)}` : "обычные";
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  admin: "Права админа",
+  access: "Доступ к боту",
+  user_luck: "Удача игрока",
+  balance: "Баланс",
+  return_factor: "Return factor",
+  case_luck: "Удача кейса",
+  vault_run: "Очередь вывода",
+  vault_sync: "Синхронизация банка",
+  vault_reconcile: "Сверка банка",
+};
+
+function actionTime(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export default function AdminModal({
@@ -37,6 +61,8 @@ export default function AdminModal({
   const [note, setNote] = useState("");
   const [userPriceFilter, setUserPriceFilter] = useState<number | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
+  const [actions, setActions] = useState<AdminActionEntry[] | null>(null);
+  const [logBusy, setLogBusy] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -73,6 +99,23 @@ export default function AdminModal({
   useEffect(() => {
     void loadVault();
   }, [loadVault]);
+
+  async function toggleLog() {
+    if (actions !== null) {
+      setActions(null);
+      return;
+    }
+    setLogBusy(true);
+    setError("");
+    try {
+      const result = await api.adminActions(telegramId);
+      setActions(result.actions);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось загрузить журнал");
+    } finally {
+      setLogBusy(false);
+    }
+  }
 
   async function runVaultNow() {
     setBusy(true);
@@ -568,6 +611,47 @@ export default function AdminModal({
       <p className="fine">
         Изменения применяются сразу: следующий открытый кейс уже использует новые шансы.
       </p>
+
+      <section className="admin-block">
+        <h3 className="admin-title">Журнал действий</h3>
+        <p className="fine">
+          Кто, кому и что изменил. Запись создаётся автоматически при каждом действии.
+        </p>
+        <button type="button" className="btn secondary" onClick={() => void toggleLog()} disabled={logBusy}>
+          {logBusy ? "Загружаю…" : actions === null ? "Показать журнал" : "Скрыть журнал"}
+        </button>
+        {actions !== null &&
+          (actions.length === 0 ? (
+            <p className="empty">Пока пусто — действий ещё не было.</p>
+          ) : (
+            <div className="admin-users">
+              {actions.map((entry) => (
+                <div key={entry.id} className="admin-user">
+                  <div className="admin-user-head">
+                    <b>{ACTION_LABELS[entry.action] ?? entry.action}</b>
+                    <small className="muted">{actionTime(entry.created_at)}</small>
+                  </div>
+                  <div className="admin-row">
+                    <span className="admin-label">Админ</span>
+                    <span>{entry.admin_telegram_id}</span>
+                  </div>
+                  {entry.target_telegram_id !== null && (
+                    <div className="admin-row">
+                      <span className="admin-label">Игрок</span>
+                      <span>{entry.target_telegram_id}</span>
+                    </div>
+                  )}
+                  {entry.detail && (
+                    <div className="admin-row">
+                      <span className="admin-label">Детали</span>
+                      <span>{entry.detail}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+      </section>
     </Sheet>
   );
 }
