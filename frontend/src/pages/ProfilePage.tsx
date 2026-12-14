@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type BestDrop, type FavoriteCase, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
+import { api, type BestDrop, type DailyStatus, type FavoriteCase, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
@@ -116,6 +116,7 @@ export default function ProfilePage({
   onDeposit,
   onAdmin,
   onSold,
+  onReward,
   onMenu,
 }: {
   name: string;
@@ -131,6 +132,7 @@ export default function ProfilePage({
   onDeposit: () => void;
   onAdmin: () => void;
   onSold: (result: SellResult) => void;
+  onReward?: (balanceTon: number, message: string) => void;
   onMenu: (label: string) => void;
 }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -140,6 +142,8 @@ export default function ProfilePage({
   const [withdrawBusy, setWithdrawBusy] = useState<Set<number>>(new Set());
   const [cancelBusy, setCancelBusy] = useState<Set<number>>(new Set());
   const [withdrawals, setWithdrawals] = useState<Record<number, WithdrawalInfo>>({});
+  const [daily, setDaily] = useState<DailyStatus | null>(null);
+  const [dailyBusy, setDailyBusy] = useState(false);
   const [bankReady, setBankReady] = useState<boolean | null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(true);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -169,6 +173,35 @@ export default function ProfilePage({
       /* банк может быть не настроен — это не ошибка экрана */
     }
   }, [telegramId]);
+
+  const loadDaily = useCallback(async () => {
+    try {
+      setDaily(await api.dailyStatus(telegramId));
+    } catch {
+      setDaily(null);
+    }
+  }, [telegramId]);
+
+  useEffect(() => {
+    void loadDaily();
+  }, [loadDaily]);
+
+  const handleClaimDaily = async () => {
+    if (dailyBusy || !daily?.can_claim) return;
+    setDailyBusy(true);
+    try {
+      const result = await api.claimDaily(telegramId);
+      setDaily(result);
+      const message = `+${fmt(result.reward_stars / (starsPerTon > 0 ? starsPerTon : 100))} TON · дейлик: день ${result.streak_days} подряд`;
+      if (onReward) onReward(result.balance_ton, message);
+      else alert(message);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Не удалось получить бонус");
+      void loadDaily();
+    } finally {
+      setDailyBusy(false);
+    }
+  };
 
   useEffect(() => {
     void loadInventory();
@@ -416,6 +449,46 @@ export default function ProfilePage({
           Пополнить
         </button>
       </div>
+
+      {daily && (
+        <div className="daily-card">
+          <div className="daily-card-text">
+            <small>Ежедневный бонус</small>
+            <b>
+              {daily.claimed_today
+                ? `День ${daily.streak_days} получен ✅`
+                : daily.streak_days > 0
+                  ? `Серия: ${daily.streak_days} дн. подряд`
+                  : "Заходи каждый день — серия растёт"}
+            </b>
+            <div className="daily-dots">
+              {daily.cycle_rewards.map((reward, index) => {
+                const filledCount = daily.claimed_today
+                  ? ((daily.streak_days - 1) % 7) + 1
+                  : ((daily.next_streak_day - 1) % 7);
+                const done = index < filledCount;
+                const isNext = daily.can_claim && index === filledCount;
+                return (
+                  <span
+                    key={index}
+                    className={`daily-dot${done ? " done" : ""}${isNext ? " next" : ""}`}
+                    title={`${reward}`}
+                  >
+                    {reward}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+          <button
+            className="btn primary daily-claim"
+            onClick={() => void handleClaimDaily()}
+            disabled={!daily.can_claim || dailyBusy}
+          >
+            {dailyBusy ? "…" : daily.can_claim ? `Забрать +${fmt(daily.reward_stars / tonRate)} TON` : "Получено"}
+          </button>
+        </div>
+      )}
 
       <div className="profile-inventory">
         <div className="inventory-toolbar">

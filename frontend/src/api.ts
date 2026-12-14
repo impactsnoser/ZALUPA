@@ -183,6 +183,23 @@ export interface SellAllResult extends SellResult {
   sold_count: number;
 }
 
+export interface DailyStatus {
+  streak_days: number;
+  best_streak_days: number;
+  can_claim: boolean;
+  claimed_today: boolean;
+  last_claim_date: string | null;
+  next_streak_day: number;
+  reward_stars: number;
+  cycle_rewards: number[];
+  cycle_day: number;
+}
+
+export interface DailyClaimResult extends DailyStatus {
+  balance_stars: number;
+  balance_ton: number;
+}
+
 export type WithdrawalStatus =
   | "queued"
   | "processing"
@@ -723,6 +740,12 @@ export const api = {
     }),
   getWithdrawals: (telegramId: number) =>
     request<WithdrawalsResponse>(`/api/inventory/withdrawals/${telegramId}`),
+  dailyStatus: (telegramId: number) =>
+    request<DailyStatus>(`/api/daily/status?telegram_id=${telegramId}`),
+  claimDaily: (telegramId: number) =>
+    request<DailyClaimResult>(`/api/daily/claim?telegram_id=${telegramId}`, {
+      method: "POST",
+    }),
   cancelWithdrawal: (telegramId: number, withdrawalId: number) =>
     request<{ id: number; status: string; inventory_id: number; message: string }>(
       `/api/inventory/withdrawals/${withdrawalId}/cancel?telegram_id=${telegramId}`,

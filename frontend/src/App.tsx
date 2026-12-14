@@ -47,6 +47,7 @@ const KIND_LABEL: Record<string, string> = {
   deposit_ton: "Пополнение TON",
   referral: "Реферальный бонус",
   promo: "Промокод",
+  daily_streak: "Ежедневный бонус",
 };
 
 function txDate(raw: string): string {
@@ -167,6 +168,16 @@ export default function App() {
     [refreshWallet],
   );
 
+  const handleReward = useCallback(
+    (balanceTon: number, message: string) => {
+      setBalance(balanceTon);
+      setToast(message);
+      tg?.HapticFeedback?.notificationOccurred("success");
+      void refreshWallet();
+    },
+    [refreshWallet],
+  );
+
   useEffect(() => {
     void refreshWallet();
   }, [refreshWallet]);
@@ -282,6 +293,7 @@ export default function App() {
             onDeposit={() => setDepositOpen(true)}
             onAdmin={() => setAdminOpen(true)}
             onSold={handleSold}
+            onReward={handleReward}
             onMenu={(l) =>
               l === "Друзья"
                 ? go("friends")
