@@ -627,6 +627,7 @@ export const api = {
   createBattle: (telegramId: number, caseId: string) => request<BattleRoom>("/api/battles", { method: "POST", body: JSON.stringify({ telegram_id: telegramId, case_id: caseId }) }),
   joinBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/join`, { method: "POST", body: JSON.stringify({ telegram_id: telegramId }) }),
   cancelBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/cancel`, { method: "POST", body: JSON.stringify({ telegram_id: telegramId }) }),
+  rematchBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/rematch?telegram_id=${telegramId}`, { method: "POST" }),
   getGifts: () => request<Gift[]>("/api/gifts"),
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
   referralStats: (telegramId: number) =>

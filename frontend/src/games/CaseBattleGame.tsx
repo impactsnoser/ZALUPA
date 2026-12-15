@@ -213,6 +213,9 @@ export default function CaseBattleGame({ telegramId, starsPerTon, onDeposit, onC
             ))}
           </div>
           {battle.result.you_receive_both && <p className="muted">Оба подарка добавлены в твой инвентарь.</p>}
+          <button className="btn gold wide" disabled={busy} onClick={() => void act(() => api.rematchBattle(telegramId, battle.battle_id))}>
+            ⚔️ Рематч · {fmt(battle.bet_ton)} TON
+          </button>
           <button className="btn primary wide" onClick={() => { setBattle(null); onChanged(); }}>В лобби</button>
         </section>
       )}

@@ -614,6 +614,76 @@ async def join_battle(
     return view
 
 
+@router.post("/battles/{battle_id}/rematch")
+@limiter.limit("10/minute")
+async def rematch_battle(
+    request: Request,
+    battle_id: str,
+    user: User = Depends(get_user_with_access),
+    session: AsyncSession = Depends(get_session),
+):
+    """Рематч после завершённой битвы: новая комната с теми же кейсом и ставкой.
+
+    Запрашивающий становится создателем и платит ставку как при создании;
+    сопернику уходит DM в бота. Расплачивается обычным join — если за
+    3 минуты никто не зайдёт, ставка вернётся по истечении комнаты.
+    """
+    notify: tuple[int, str, str] | None = None
+    async with session.begin():
+        original = await session.scalar(
+            select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update()
+        )
+        if original is None:
+            raise HTTPException(status_code=404, detail="Комната не найдена")
+        if user.id not in (original.creator_id, original.opponent_id):
+            raise HTTPException(status_code=403, detail="Это не твоя битва")
+        if original.status != "completed":
+            raise HTTPException(
+                status_code=409, detail="Рематч доступен только после завершённой битвы"
+            )
+        case = _case(original.case_id)
+        bet_stars = int(original.bet_stars)
+        other_id = (
+            original.creator_id if user.id == original.opponent_id else original.opponent_id
+        )
+        user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+        pending = await session.scalar(select(CaseBattle).where(
+            CaseBattle.creator_id == user.id, CaseBattle.status == "waiting"
+        ).with_for_update())
+        if pending is not None:
+            now = int(datetime.now(timezone.utc).timestamp())
+            if pending.expires_at > now:
+                raise HTTPException(status_code=409, detail="У тебя уже есть открытая комната")
+            user.balance_stars += pending.bet_stars
+            _add_transaction(session, user, amount=pending.bet_stars, kind="case_battle_refund", label="Возврат за незапущенную битву", reference=f"battle:{pending.id}")
+            pending.status = "expired"
+        if user.balance_stars < bet_stars:
+            raise HTTPException(status_code=400, detail="Недостаточно средств")
+        user.balance_stars -= bet_stars
+        _add_transaction(session, user, amount=-bet_stars, kind="case_battle_bet", label=f"Битва кейсов «{case['title']}» (рематч)")
+        battle = CaseBattle(
+            id=secrets.token_hex(6), creator_id=user.id, case_id=case["id"],
+            bet_stars=bet_stars, status="waiting",
+            expires_at=int(datetime.now(timezone.utc).timestamp()) + 180,
+        )
+        session.add(battle)
+        await session.flush()
+        if other_id is not None and other_id != user.id:
+            other = await session.get(User, other_id)
+            if other is not None:
+                label = f"@{user.username}" if user.username else "Соперник"
+                notify = (int(other.telegram_id), str(case["title"]), label)
+        view = await _battle_view(session, battle, user.telegram_id)
+    if notify:
+        other_tid, case_title, label = notify
+        await telegram_bot.notify_user(
+            other_tid,
+            f"⚔️ {label} предлагает рематч в битве кейсов «{case_title}». "
+            "Комната открыта 3 минуты — зайдите в приложение, чтобы принять.",
+        )
+    return view
+
+
 @router.get("/battles/{battle_id}")
 async def get_battle(
     battle_id: str,
