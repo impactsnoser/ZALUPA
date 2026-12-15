@@ -77,6 +77,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const [fromIds, setFromIds] = useState<number[]>([]);
   const [toId, setToId] = useState<number | null>(null);
   const [mode, setMode] = useState<"normal" | "mystery">("normal");
+  const [stakeMode, setStakeMode] = useState<"gifts" | "balance">("gifts");
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"ready" | "rolling" | "win" | "lose">("ready");
@@ -119,11 +120,13 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   const fromItems = user?.inventory.filter((item) => fromIds.includes(item.inventory_id)) ?? [];
   const tonRate = starsPerTon ?? 100;
   const betStars = Math.round(Math.max(0, Number(betTon || 0)) * tonRate);
-  const itemsValue = fromItems.reduce((sum, item) => sum + item.price_stars, 0);
-  const fromValue = itemsValue + betStars;
+  // Ставка — либо подарки, либо баланс: режимы взаимоисключающие.
+  const stakeBetStars = stakeMode === "balance" ? betStars : 0;
+  const itemsValue = stakeMode === "gifts" ? fromItems.reduce((sum, item) => sum + item.price_stars, 0) : 0;
+  const fromValue = itemsValue + stakeBetStars;
   const fromValueTon = fromValue / tonRate;
   const firstFromItem = fromItems[0] ?? null;
-  const toGift = (fromItems.length > 0 || betStars > 0) && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
+  const toGift = (fromValue > 0) && toId !== null ? (gifts.find((g) => g.id === toId && g.price_stars > fromValue) ?? null) : null;
   const mysteryTargets = gifts.filter((gift) => gift.is_nft);
   // На экране показываем номинальный шанс = ставка / цель (ровно 2x = 50%).
   // Фактический бросок на бэкенде дополнительно умножается на маржу и
@@ -133,11 +136,11 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
     : 0;
   const preview = mode === "mystery"
     ? mysteryPreview
-    : (fromItems.length > 0 || betStars > 0) && toGift ? fromValue / toGift.price_stars : 0;
+    : fromValue > 0 && toGift ? fromValue / toGift.price_stars : 0;
   const chance = preview;
   const pct = chance * 100;
   const rolling = state === "rolling";
-  const canUpgrade = (fromItems.length > 0 || betStars > 0) && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
+  const canUpgrade = fromValue > 0 && (mode === "mystery" ? mysteryTargets.length > 0 : Boolean(toGift));
   // Заготовка цели живёт: при смене ставки/гифтов цель пересчитывается сама.
   // Берём ближайший подарок не дешевле расчётной цены (множитель не меньше
   // запрошенного); если такого в каталоге нет — самый дорогой доступный.
@@ -188,8 +191,8 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
     try {
       const res = await api.upgrade({
         telegram_id: telegramId,
-        ...(fromIds.length > 0 ? { inventory_ids: fromIds } : {}),
-        ...(betStars > 0 ? { bet_stars: betStars } : {}),
+        ...(stakeMode === "gifts" && fromIds.length > 0 ? { inventory_ids: fromIds } : {}),
+        ...(stakeBetStars > 0 ? { bet_stars: stakeBetStars } : {}),
         ...(mode === "mystery" ? { mystery: true } : { target_gift_id: toGift!.id }),
       });
       setResult(res);
@@ -210,7 +213,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
   }
 
   const fromList: PickItem[] = (user?.inventory ?? []).map((i) => ({ key: i.inventory_id, name: i.name, price: i.price_stars, imageUrl: i.image_url }));
-  const toList: PickItem[] = (fromItems.length > 0 || betStars > 0)
+  const toList: PickItem[] = fromValue > 0
     ? gifts.filter((g) => g.price_stars > fromValue).map((g) => ({ key: g.id, name: g.name, price: g.price_stars, imageUrl: g.image_url }))
     : [];
 
@@ -295,7 +298,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
             style={{ background: `conic-gradient(from 0deg, ${ringFill} 0deg ${pct * 3.6}deg, ${ringRest} ${pct * 3.6}deg 360deg)` }}
           >
             <div className="wheel-core">
-              <b>{rolling ? "…" : state === "win" ? "Победа" : state === "lose" ? "Не вышло" : canUpgrade ? `${fmt(pct)}%` : mode === "mystery" && fromItems.length ? "—" : "?"}</b>
+              <b>{rolling ? "…" : state === "win" ? "Победа" : state === "lose" ? "Не вышло" : canUpgrade ? `${fmt(pct)}%` : mode === "mystery" && fromValue > 0 ? "—" : "?"}</b>
               <small>{rolling ? "крутим" : canUpgrade || result ? (mode === "mystery" ? "средний шанс" : "шанс успеха") : mode === "mystery" ? "выбери ставку" : "два подарка"}</small>
             </div>
             <div
@@ -311,9 +314,15 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
         </div>
       </div>
 
+      <div className="upg-mode-switch upg-stake-switch" role="tablist" aria-label="Источник ставки">
+        <button type="button" role="tab" aria-selected={stakeMode === "gifts"} className={stakeMode === "gifts" ? "active" : ""} disabled={rolling} onClick={() => { setStakeMode("gifts"); setBetTon(""); setToId(null); }}>🎁 Подарки</button>
+        <button type="button" role="tab" aria-selected={stakeMode === "balance"} className={stakeMode === "balance" ? "active" : ""} disabled={rolling} onClick={() => { setStakeMode("balance"); setFromIds([]); setToId(null); }}>💎 Баланс</button>
+      </div>
+
+      {stakeMode === "balance" && (
       <div className="upg-ton-bet">
         <div className="upg-ton-bet-head">
-          <span>Добавить ставку из баланса TON</span>
+          <span>Ставка из баланса TON</span>
           <span>Баланс: {user ? fmt(user.balance_ton ?? 0) : "0"} TON</span>
         </div>
         <div className="upg-ton-bet-row">
@@ -333,9 +342,26 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
           <button type="button" className="btn secondary upg-ton-chip" onClick={() => user && setBetTon(String(user.balance_ton))} disabled={rolling}>Max</button>
         </div>
       </div>
+      )}
 
       <div className="swap">
-        {slot(`Твои подарки · ${fromItems.length}/6`, fromItems.length ? (fromItems.length === 1 ? firstFromItem!.name : `${fromItems.length} подарков выбрано`) : null, fromItems.length ? fromValue : null, firstFromItem?.image_url ?? null, "Выбери до 6 из инвентаря", () => (setQuery(""), setPicker("from")), rolling)}
+        {stakeMode === "balance" ? (
+          <div className={`slot${betStars > 0 ? " filled" : ""}`}>
+            <small className="slot-label">Ставка с баланса</small>
+            {betStars > 0 ? (
+              <>
+                <span className="slot-emoji">💎</span>
+                <b>{fmt(betStars / tonRate)} TON</b>
+                <em>спишется с баланса</em>
+              </>
+            ) : (
+              <>
+                <span className="slot-emoji dim">+</span>
+                <span className="slot-hint">Введи сумму в поле выше</span>
+              </>
+            )}
+          </div>
+        ) : slot(`Твои подарки · ${fromItems.length}/6`, fromItems.length ? (fromItems.length === 1 ? firstFromItem!.name : `${fromItems.length} подарков выбрано`) : null, fromItems.length ? fromValue : null, firstFromItem?.image_url ?? null, "Выбери до 6 из инвентаря", () => (setQuery(""), setPicker("from")), rolling)}
         <span className="swap-arrow" aria-hidden="true">⇄</span>
         {mode === "mystery" ? (
           <div className={`slot mystery-target${result?.win && result.reward ? " revealed" : ""}`}>
@@ -354,7 +380,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
               </>
             )}
           </div>
-        ) : slot("Хочу получить", toGift?.name ?? null, toGift?.price_stars ?? null, toGift?.image_url ?? null, fromItems.length ? "Выбери цель дороже ставки" : "Сначала выбери подарки", () => (setQuery(""), setPicker("to")), rolling || fromItems.length === 0)}
+        ) : slot("Хочу получить", toGift?.name ?? null, toGift?.price_stars ?? null, toGift?.image_url ?? null, fromValue > 0 ? "Выбери цель дороже ставки" : "Сначала выбери ставку", () => (setQuery(""), setPicker("to")), rolling || fromValue <= 0)}
       </div>
 
       {mode === "normal" && (
@@ -411,7 +437,7 @@ export default function UpgradeGame({ starsPerTon }: { starsPerTon?: number }) {
             </div>
             <b>{fmt(pct)}%</b>
           </div>
-          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ${fmt(fromValueTon)} TON${toGift ? ` · цель ×${fmt(actualMult)} (${fmt(toGift.price_stars / tonRate)} TON)` : ""}.`} При неудаче все выбранные подарки сгорят.</small>
+          <small className="muted">{mode === "mystery" ? `Цель выбирается случайно из всех ${mysteryTargets.length} NFT каталога. Дорогие NFT выпадают с меньшим шансом.` : stakeMode === "balance" ? `Ставка — ${fmt(fromValueTon)} TON с баланса${toGift ? ` · цель ×${fmt(actualMult)} (${fmt(toGift.price_stars / tonRate)} TON)` : ""}.` : `Ставка — ${fromItems.length} ${giftsWord(fromItems.length)} общей стоимостью ${fmt(fromValueTon)} TON${toGift ? ` · цель ×${fmt(actualMult)} (${fmt(toGift.price_stars / tonRate)} TON)` : ""}.`} При неудаче ставка сгорит.</small>
         </>
       )}
 

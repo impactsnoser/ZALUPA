@@ -791,6 +791,13 @@ async def upgrade(
         else ([req.inventory_id] if req.inventory_id is not None else [])
     )
     bet_stars = req.bet_stars or 0
+    # Ставка — либо подарки, либо баланс. Смешивать нельзя: баланс не
+    # «докидывается» к подаркам, это отдельные режимы апгрейда.
+    if inventory_ids and bet_stars > 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Нельзя одновременно ставить подарки и баланс: выберите что-то одно",
+        )
     if not inventory_ids and bet_stars <= 0:
         raise HTTPException(status_code=422, detail="Выберите подарки из инвентаря или укажите ставку в TON")
     if len(inventory_ids) > 6:
