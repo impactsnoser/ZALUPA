@@ -144,6 +144,8 @@ export default function ProfilePage({
   const [inventoryOpen, setInventoryOpen] = useState(true);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filter, setFilter] = useState<InventoryFilter>("all");
+  const [invSearch, setInvSearch] = useState("");
+  const [invSort, setInvSort] = useState<"default" | "expensive" | "cheap">("default");
 
   const loadInventory = useCallback(async () => {
     try {
@@ -201,10 +203,15 @@ export default function ProfilePage({
   const favPalette = favoriteCase ? PALETTES[favoriteCase.box] ?? PALETTES.ice : PALETTES.ice;
 
   const visibleInventory = useMemo(() => {
-    if (filter === "nft") return inventory.filter((item) => item.is_nft);
-    if (filter === "gift") return inventory.filter((item) => !item.is_nft);
-    return inventory;
-  }, [filter, inventory]);
+    let items = inventory;
+    if (filter === "nft") items = items.filter((item) => item.is_nft);
+    if (filter === "gift") items = items.filter((item) => !item.is_nft);
+    const needle = invSearch.trim().toLocaleLowerCase();
+    if (needle) items = items.filter((item) => item.name.toLocaleLowerCase().includes(needle));
+    if (invSort === "expensive") items = [...items].sort((a, b) => b.price_stars - a.price_stars);
+    if (invSort === "cheap") items = [...items].sort((a, b) => a.price_stars - b.price_stars);
+    return items;
+  }, [filter, inventory, invSearch, invSort]);
 
   const handleSell = async (item: InventoryItem) => {
     setSellBusy((cur) => new Set([...cur, item.inventory_id]));
@@ -452,6 +459,35 @@ export default function ProfilePage({
             <button className={`chip${filter === "gift" ? " on" : ""}`} onClick={() => setFilter("gift")}>
               Обычные
             </button>
+            <button className={`chip${invSort === "expensive" ? " on" : ""}`} onClick={() => setInvSort("expensive")}>
+              Сначала дорогие
+            </button>
+            <button className={`chip${invSort === "cheap" ? " on" : ""}`} onClick={() => setInvSort("cheap")}>
+              Сначала дешёвые
+            </button>
+            {invSort !== "default" && (
+              <button className="chip" onClick={() => setInvSort("default")}>
+                Сброс сортировки
+              </button>
+            )}
+          </div>
+        )}
+
+        {inventoryOpen && (
+          <div className="inv-search-row">
+            <input
+              className="inv-search"
+              value={invSearch}
+              onChange={(e) => setInvSearch(e.target.value)}
+              placeholder="Поиск по названию…"
+              inputMode="search"
+              aria-label="Поиск по инвентарю"
+            />
+            {invSearch && (
+              <button className="pick-clear" type="button" onClick={() => setInvSearch("")} aria-label="Очистить поиск">
+                ×
+              </button>
+            )}
           </div>
         )}
 
@@ -481,7 +517,9 @@ export default function ProfilePage({
               <p className="empty">
                 {inventory.length === 0
                   ? "Инвентарь пуст. Открой кейсы, чтобы получить предметы."
-                  : "В этой категории пока ничего нет."}
+                  : invSearch.trim()
+                    ? "По этому запросу ничего не найдено."
+                    : "В этой категории пока ничего нет."}
               </p>
             ) : (
               <div className="inventory-grid">

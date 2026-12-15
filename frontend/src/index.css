@@ -1367,6 +1367,11 @@ audio#secret-track { display: none; }
 }
 .inventory-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .inventory-filters .chip { height: 40px; border-radius: 12px; font-size: 12px; }
+.inv-search-row { position: relative; margin-top: 10px; }
+.inv-search { width: 100%; height: 42px; padding: 0 44px 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--felt-2); color: var(--snow); font-size: 14px; outline: none; }
+.inv-search:focus { border-color: var(--foil); }
+.inv-search::placeholder { color: var(--snow-dim); }
+.inv-search-row .pick-clear { top: 6px; right: 6px; }
 .profile-inventory .inventory-sell-all {
   width: 100%; min-height: 50px; margin-top: 10px; padding: 0 16px;
   border-radius: 16px; border: 1px solid var(--line);
