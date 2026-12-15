@@ -277,12 +277,15 @@ export default function CaseModal({
     }, SPIN_MS + 150);
   }
 
-  // Открытие сразу нескольких кейсов: сервер открывает по одному,
-  // поэтому вызываем его последовательно и копим результаты.
+  // Открытие сразу нескольких кейсов одним атомарным запросом (open-many).
   async function openMany() {
     if (phase === "spinning" || busy) return;
     if (isFree && subsReady && subsChannels.some((c) => !c.subscribed)) {
       loadSubscriptions();
+      return;
+    }
+    if (isFree) {
+      setError("Бесплатный кейс открывается только по одному");
       return;
     }
     if (!isFree && balance < def.price * qty) {
@@ -310,11 +313,11 @@ export default function CaseModal({
       }, BULK_SPIN_MS + 100);
     };
     try {
-      for (let i = 0; i < qty; i += 1) {
-        const res = await api.openCase(telegramId, def.id);
-        got.push(res.prize);
-        tg?.HapticFeedback?.impactOccurred("light");
-      }
+      // Один атомарный запрос на всю пачку: сервер списывает сумму целиком
+      // и открывает все кейсы в одной транзакции.
+      const res = await api.openCasesMany(telegramId, def.id, qty);
+      got.push(...res.results.map((r) => r.prize));
+      tg?.HapticFeedback?.impactOccurred("medium");
       animateResults(got);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось открыть кейсы");
@@ -451,7 +454,7 @@ export default function CaseModal({
             <small>
               {bulk.every((p) => p.kind === "nothing")
                 ? "На этот раз ничего не выпало — попробуй ещё раз."
-                : "Выпавшие предметы добавлены в инвентарь — продать или вывести их можно в профиле."}
+                : `Итого выпало на ${fmt(bulk.reduce((sum, p) => sum + p.value, 0))} TON при ставке ${fmt(def.price * bulk.length)} TON. Предметы в инвентаре — продать или вывести можно в профиле.`}
             </small>
           </>
         ) : prize ? (
@@ -499,13 +502,13 @@ export default function CaseModal({
 
       <div className="case-qty" role="group" aria-label="Сколько кейсов открыть за раз">
         <span>За раз</span>
-        {[1, 2, 3, 4, 5].map((n) => (
+        {[1, 2, 3, 5, 10].map((n) => (
           <button
             key={n}
             type="button"
             className={`qty-chip${qty === n ? " active" : ""}`}
             onClick={() => setQty(n)}
-            disabled={spinning || busy}
+            disabled={spinning || busy || (isFree && n > 1)}
           >
             ×{n}
           </button>

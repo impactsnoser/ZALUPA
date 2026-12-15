@@ -359,6 +359,116 @@ async def open_case(
     }
 
 
+class CaseOpenManyRequest(BaseModel):
+    case_id: str = Field(min_length=1, max_length=64)
+    count: int = Field(ge=2, le=10)
+
+
+@router.post("/cases/open-many")
+@limiter.limit("10/minute")
+async def open_cases_many(
+    request: Request,
+    req: CaseOpenManyRequest,
+    user: User = Depends(get_user_with_access),
+    session: AsyncSession = Depends(get_session),
+):
+    """Пакетное открытие кейса: N розыгрышей одной транзакцией.
+
+    Ставка списывается один раз за всю пачку, предметы/резервы/лента
+    выигрышей создаются по каждому розыгрышу. Бесплатные кейсы — только
+    по одному (лимит раз в сутки на сервере одиночного открытия).
+    """
+    case = _case(req.case_id)
+    if case.get("free") or case["price"] <= 0:
+        raise HTTPException(
+            status_code=400, detail="Бесплатные кейсы открываются только по одному"
+        )
+    bet_stars = _ton_to_stars(case["price"])
+    total_bet_stars = bet_stars * req.count
+
+    user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    if user.balance_stars < total_bet_stars:
+        raise HTTPException(status_code=400, detail="Недостаточно средств")
+
+    case_luck = await _case_luck(session, case["id"])
+    user_luck = max(1.0, min(MAX_LUCK, float(user.luck_multiplier or 1.0)))
+    luck = min(MAX_LUCK, case_luck * user_luck)
+    return_factor = await get_global_return_factor(session)
+
+    user.balance_stars -= total_bet_stars
+    _add_transaction(
+        session,
+        user,
+        amount=-total_bet_stars,
+        kind="case_bet",
+        label=f"Кейс «{case['title']}» ×{req.count}",
+        reference=case["id"],
+    )
+
+    results: list[dict] = []
+    total_prize_stars = 0
+    for _ in range(req.count):
+        prize = _draw_prize(case, luck, return_factor)
+        is_nothing = prize.get("kind") == "nothing"
+        prize_stars = 0 if is_nothing else _ton_to_stars(prize["value"])
+        inventory_item = None
+        if not is_nothing:
+            inventory_item = InventoryItem(
+                user_id=user.id,
+                prize_name=prize["name"],
+                prize_value_stars=prize_stars,
+                prize_image_url=f"/prizes/{prize['image']}",
+                prize_emoji=None,
+            )
+            session.add(inventory_item)
+            await session.flush()
+            if VAULT_RESERVE_REQUIRED:
+                catalog_gift = await session.scalar(
+                    select(Gift).where(
+                        func.lower(Gift.name) == prize["name"].strip().lower()
+                    )
+                )
+                if catalog_gift and catalog_gift.is_nft:
+                    vault_gift = await gift_vault.reserve_gift(
+                        session, user.id, prize["name"]
+                    )
+                    if vault_gift is not None:
+                        await gift_vault.bind_gift_to_inventory(
+                            session, vault_gift, inventory_item.id
+                        )
+            live_feed.record_win(
+                session,
+                user_id=user.id,
+                username=user.username,
+                kind="case",
+                item_name=prize["name"],
+                value_stars=prize_stars,
+                image_url=f"/prizes/{prize['image']}",
+            )
+        total_prize_stars += prize_stars
+        results.append(
+            {
+                "prize": prize,
+                "prize_stars": prize_stars,
+                "inventory_id": inventory_item.id if inventory_item else None,
+            }
+        )
+
+    await session.commit()
+    return {
+        "case_id": case["id"],
+        "case_title": case["title"],
+        "count": req.count,
+        "results": results,
+        "total_bet_stars": total_bet_stars,
+        "total_bet_ton": stars_to_ton(total_bet_stars),
+        "total_prize_stars": total_prize_stars,
+        "total_prize_ton": stars_to_ton(total_prize_stars),
+        "balance_stars": user.balance_stars,
+        "balance_ton": stars_to_ton(user.balance_stars),
+    }
+
+
 # ------------------------------------------------------ битвы кейсов 1v1
 
 def _battle_prize_item(user_id: int, prize: dict) -> InventoryItem:

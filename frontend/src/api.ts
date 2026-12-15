@@ -711,6 +711,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ case_id: caseId }),
     }),
+  openCasesMany: (telegramId: number, caseId: string, count: number) =>
+    request<{
+      case_id: string;
+      count: number;
+      results: { prize: Prize; prize_stars: number; inventory_id: number | null }[];
+      total_bet_stars: number;
+      total_bet_ton: number;
+      total_prize_stars: number;
+      total_prize_ton: number;
+      balance_stars: number;
+      balance_ton: number;
+    }>(`/api/cases/open-many?telegram_id=${telegramId}`, {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, count }),
+    }),
   sellInventoryItem: (telegramId: number, inventoryId: number) =>
     request<SellResult>(`/api/inventory/sell-item?telegram_id=${telegramId}`, {
       method: "POST",
