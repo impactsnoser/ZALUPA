@@ -573,6 +573,8 @@ audio#secret-track { display: none; }
   will-change: transform; transition: color 0.2s;
 }
 .rk-stage.finished .rk-mult { color: #ff5b6e; text-shadow: 0 0 18px rgba(255, 60, 80, 0.55); }
+/* В ожидании/отсчёте множитель ещё 1.00 — не налезаем на центральный отсчёт. */
+.rk-stage.waiting .rk-mult, .rk-stage.countdown .rk-mult { opacity: 0; }
 .rk-stage.countdown .rk-mult { color: #ffd27a; text-shadow: 0 0 18px rgba(247, 193, 74, 0.6); }
 .rk-status { color: rgba(216, 214, 255, 0.75); text-transform: none; letter-spacing: 0.2px; }
 /* Белая ракета рисуется на canvas в RocketGame (полёт по кривой множителя,

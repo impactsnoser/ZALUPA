@@ -32,6 +32,7 @@ const ROCKET_GROWTH = 0.044445;
 /** Кривая множителя: 6·e^(growth·t) − 5 (та же формула, что на сервере). */
 function multFromElapsed(elapsed: number): number {
   if (elapsed <= 0) return 1;
+  if (elapsed > 300) return 1000;
   return Math.max(1, 6 * Math.exp(ROCKET_GROWTH * elapsed) - 5);
 }
 

@@ -930,10 +930,18 @@ _ROUND_LOCK = asyncio.Lock()
 
 
 def _rocket_multiplier(elapsed: float) -> float:
-    """Плавная кривая множителя: 6·e^(growth·t) − 5 (одинаково на сервере и клиенте)."""
+    """Плавная кривая множителя: 6·e^(growth·t) − 5 (одинаково на сервере и клиенте).
+
+    Кламп экспоненты обязателен: раунд, который никто не продвигал часами
+    (до появления тикера), уводит math.exp в OverflowError — и исключение
+    падало ДО проверки краша, заклинивая раунд в flying навсегда.
+    """
     if elapsed <= 0:
         return 1.0
-    return max(1.0, 6 * math.exp(ROCKET_GROWTH * elapsed) - 5)
+    exponent = ROCKET_GROWTH * elapsed
+    if exponent > 50:
+        return float("inf")
+    return max(1.0, 6 * math.exp(exponent) - 5)
 
 
 async def _advance_round_state(session: AsyncSession) -> RocketRound:
@@ -1063,6 +1071,9 @@ def _round_state_dict(round_: RocketRound, my_bet: RocketBet | None) -> dict:
         multiplier = _rocket_multiplier(elapsed)
         if round_.crash_milli and multiplier >= round_.crash_milli / 1000:
             multiplier = round_.crash_milli / 1000
+        else:
+            # Застрявший/legacy-раунд без crash_milli: не отдаём inf в JSON.
+            multiplier = min(multiplier, ROCKET_MAX_MULTIPLIER)
 
     crash_multiplier = None
     if status == "finished" and round_.crash_milli:
