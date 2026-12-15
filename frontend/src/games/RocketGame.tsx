@@ -254,7 +254,7 @@ type NullableNumberRef = { current: number | null };
 type BoolRef = { current: boolean };
 type TextRef = { current: HTMLSpanElement | null };
 type StringRef = { current: string };
-type ClockRef = { current: { elapsed: number; receivedAtMs: number } | null };
+type ClockRef = { current: { startedAtMs: number } | null };
 
 /**
  * Вся движущаяся графика рисуется на canvas.
@@ -333,7 +333,7 @@ function RocketScene({
         target = frozen;
       } else if (status === "flying") {
         const clock = clockRef.current;
-        const elapsed = clock ? clock.elapsed + (Date.now() - clock.receivedAtMs) / 1000 : 0;
+        const elapsed = clock ? Math.max(0, (Date.now() - clock.startedAtMs) / 1000) : 0;
         target = multFromElapsed(elapsed);
       } else {
         target = 1;
@@ -428,7 +428,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const cashRef = useRef<HTMLSpanElement>(null);
   const betRef = useRef(1);
   const statusRef = useRef<string>("waiting");
-  const clockRef = useRef<{ elapsed: number; receivedAtMs: number } | null>(null);
+  const clockRef = useRef<{ startedAtMs: number } | null>(null);
   const frozenRef = useRef<number | null>(null);
   const crashedRef = useRef(false);
   const resetRef = useRef(0);
@@ -466,9 +466,11 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
     const tick = () => {
       if (polling.current || stopped) return;
       polling.current = true;
+      const sentAt = Date.now();
       void api
         .rocketRound(telegramId)
         .then((result) => {
+          const receivedAt = Date.now();
           if (stopped) return;
 
           // Новый раунд — сбрасываем анимацию с единицы.
@@ -483,8 +485,17 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
           crashedRef.current = result.status === "finished";
 
           if (result.status === "flying") {
-            if (typeof result.elapsed === "number") {
-              clockRef.current = { elapsed: result.elapsed, receivedAtMs: Date.now() };
+            // Синхронизация часов: серверный старт полёта + offset,
+            // оценённый по середине RTT. Иначе множитель отстаёт на время
+            // доставки ответа и поллинга.
+            if (
+              typeof result.flying_started_at_ms === "number" &&
+              typeof result.server_time_ms === "number"
+            ) {
+              const offset = result.server_time_ms - (sentAt + receivedAt) / 2;
+              clockRef.current = { startedAtMs: result.flying_started_at_ms + offset };
+            } else if (typeof result.elapsed === "number") {
+              clockRef.current = { startedAtMs: receivedAt - result.elapsed * 1000 };
             }
             frozenRef.current = null;
           } else if (result.status === "finished") {
@@ -504,8 +515,10 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
             !autoFiredRef.current &&
             clockRef.current
           ) {
-            const elapsedNow =
-              clockRef.current.elapsed + (Date.now() - clockRef.current.receivedAtMs) / 1000;
+            const elapsedNow = Math.max(
+              0,
+              (Date.now() - clockRef.current.startedAtMs) / 1000,
+            );
             const currentMult = multFromElapsed(elapsedNow);
             if (currentMult >= autoTargetRef.current) {
               autoFiredRef.current = true;

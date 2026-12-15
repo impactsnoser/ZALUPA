@@ -53,7 +53,7 @@ import gift_userbot
 import live_feed
 import daily_digest
 from admin import router as admin_router
-from games import router as games_router
+from games import router as games_router, start_rocket_ticker, stop_rocket_ticker
 from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton, _cache_invalidate
 
 MARGIN_COEF = 0.92          # маржа 8%
@@ -100,7 +100,10 @@ async def lifespan(app: FastAPI):
     await gift_vault.start_worker()
     # Дневная сводка админу в бота.
     await daily_digest.start_worker()
+    # Ракета: фазы раунда продвигаются фоном по таймеру, а не поллингом.
+    await start_rocket_ticker()
     yield
+    await stop_rocket_ticker()
     await daily_digest.stop_worker()
     await gift_vault.stop_worker()
     await gift_userbot.stop()

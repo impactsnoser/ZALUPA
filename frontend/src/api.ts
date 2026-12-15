@@ -440,6 +440,10 @@ export interface RocketRound {
   waiting_seconds: number | null;
   /** Секунды полёта — только в статусе flying. */
   elapsed: number | null;
+  /** Серверное время ответа (epoch ms) — для синхронизации часов клиента. */
+  server_time_ms?: number | null;
+  /** Когда сервер начал полёт (epoch ms сервера) — только в flying. */
+  flying_started_at_ms?: number | null;
   my_bet: RocketMyBet | null;
   bets: RocketBetInfo[];
   balance_stars: number;

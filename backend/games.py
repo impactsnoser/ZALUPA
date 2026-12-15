@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import json
 import secrets
@@ -45,12 +46,15 @@ from database import (
     MinesSession,
     RocketBet,
     RocketRound,
+    SessionLocal,
     User,
     get_session,
 )
 import gift_vault
 from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
 from wallet import _add_transaction, _user_by_telegram_id, stars_to_ton
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
 
@@ -1001,6 +1005,44 @@ async def _advance_round_state_tx(session: AsyncSession) -> int:
             return round_.id
 
 
+# Фоновый тикер: фазы раунда продвигаются по таймеру, а не только когда
+# кто-то опрашивает API. Без него переходы опаздывали на интервал поллинга
+# и накапливали задержку от раунда к раунду.
+_ROCKET_TICKER_TASK: asyncio.Task | None = None
+ROCKET_TICKER_INTERVAL_SECONDS = 0.25
+
+
+async def _rocket_ticker_loop() -> None:
+    log.info("rocket ticker started")
+    while True:
+        try:
+            async with SessionLocal() as session:
+                await _advance_round_state_tx(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — тикер не должен умирать
+            log.exception("rocket ticker pass failed")
+        await asyncio.sleep(ROCKET_TICKER_INTERVAL_SECONDS)
+
+
+async def start_rocket_ticker() -> asyncio.Task:
+    global _ROCKET_TICKER_TASK
+    if _ROCKET_TICKER_TASK is None or _ROCKET_TICKER_TASK.done():
+        _ROCKET_TICKER_TASK = asyncio.create_task(_rocket_ticker_loop())
+    return _ROCKET_TICKER_TASK
+
+
+async def stop_rocket_ticker() -> None:
+    global _ROCKET_TICKER_TASK
+    if _ROCKET_TICKER_TASK is not None:
+        _ROCKET_TICKER_TASK.cancel()
+        try:
+            await _ROCKET_TICKER_TASK
+        except asyncio.CancelledError:
+            pass
+        _ROCKET_TICKER_TASK = None
+
+
 def _round_state_dict(round_: RocketRound, my_bet: RocketBet | None) -> dict:
     now = datetime.now(timezone.utc)
     status = round_.status
@@ -1034,6 +1076,14 @@ def _round_state_dict(round_: RocketRound, my_bet: RocketBet | None) -> dict:
         "countdown_seconds": countdown_left,
         "waiting_seconds": round(waiting_left, 1) if waiting_left is not None else None,
         "elapsed": round(elapsed, 3) if elapsed is not None else None,
+        # Для синхронизации клиентских часов: клиент оценивает offset по RTT
+        # и считает elapsed сам, без отставания на время доставки ответа.
+        "server_time_ms": int(now.timestamp() * 1000),
+        "flying_started_at_ms": (
+            int(round_.flying_started_at.timestamp() * 1000)
+            if round_.flying_started_at
+            else None
+        ),
         "my_bet": (
             {
                 "bet_stars": my_bet.bet_stars,
