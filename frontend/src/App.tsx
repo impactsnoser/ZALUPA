@@ -74,10 +74,15 @@ function TopAvatar({ photoUrl, initial }: { photoUrl: string | null; initial: st
 }
 
 export default function App() {
+  // Deep-link в битву: t.me/<bot>?start=battle_<id> — сразу открываем игру
+  // и присоединяемся к комнате после загрузки.
+  const startParam = (tg?.initDataUnsafe as { start_param?: string } | undefined)?.start_param;
+  const pendingBattleId = startParam?.startsWith("battle_") ? startParam.slice("battle_".length) : null;
+  const [pendingBattle, setPendingBattle] = useState<string | null>(pendingBattleId || null);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [depositOpen, setDepositOpen] = useState(false);
   const [caseId, setCaseId] = useState<string | null>(null);
-  const [game, setGame] = useState<string | null>(null);
+  const [game, setGame] = useState<string | null>(pendingBattleId ? "Битва кейсов" : null);
   const [info, setInfo] = useState<string | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -349,6 +354,8 @@ export default function App() {
                   starsPerTon={starsPerTon}
                   onDeposit={() => setDepositOpen(true)}
                   onChanged={refreshWallet}
+                  initialBattleId={pendingBattle}
+                  onInitialBattleHandled={() => setPendingBattle(null)}
                 />
               )}
             </Suspense>

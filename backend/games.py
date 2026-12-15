@@ -648,7 +648,7 @@ async def join_battle(
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
 ):
-    battle_notify: tuple[int, str, str] | None = None
+    notifications: list[tuple[int, str]] = []
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
@@ -663,6 +663,10 @@ async def join_battle(
             if owner:
                 owner.balance_stars += battle.bet_stars
                 _add_transaction(session, owner, amount=battle.bet_stars, kind="case_battle_refund", label="Возврат за незапущенную битву", reference=f"battle:{battle.id}")
+                notifications.append((
+                    int(owner.telegram_id),
+                    "⏰ Ваша комната битвы кейсов истекла — ставка возвращена на баланс.",
+                ))
             battle.status = "expired"
             view = await _battle_view(session, battle, user.telegram_id)
         else:
@@ -708,19 +712,28 @@ async def join_battle(
             battle.finished_at = datetime.now(timezone.utc)
             _add_transaction(session, owner, amount=0, kind="case_battle_result", label="Битва кейсов: победа" if winner_id == owner.id else ("Битва кейсов: ничья" if winner_id is None else "Битва кейсов"), reference=f"battle:{battle.id}")
             _add_transaction(session, user, amount=0, kind="case_battle_result", label="Битва кейсов: победа" if winner_id == user.id else ("Битва кейсов: ничья" if winner_id is None else "Битва кейсов"), reference=f"battle:{battle.id}")
-            battle_notify = (
+            opponent_label = f"@{user.username}" if user.username else "другой игрок"
+            creator_label = f"@{owner.username}" if owner.username else "создатель комнаты"
+            if winner_id is None:
+                creator_result = "Ничья — каждый оставил свой приз."
+                opponent_result = "Ничья — каждый оставил свой приз."
+            elif winner_id == owner.id:
+                creator_result = "Ты победил и забрал оба подарка! 🎉"
+                opponent_result = f"Победил {creator_label}."
+            else:
+                creator_result = f"Победил {opponent_label}."
+                opponent_result = "Ты победил и забрал оба подарка! 🎉"
+            notifications.append((
                 int(owner.telegram_id),
-                str(case["title"]),
-                f"@{user.username}" if user.username else "другой игрок",
-            )
+                f"⚔️ В вашу битву кейсов «{case['title']}» присоединился {opponent_label}.\n{creator_result}",
+            ))
+            notifications.append((
+                int(user.telegram_id),
+                f"⚔️ Битва кейсов «{case['title']}» с {creator_label} разыграна.\n{opponent_result}",
+            ))
             view = await _battle_view(session, battle, req.telegram_id)
-    if battle_notify:
-        creator_tid, case_title, opponent_label = battle_notify
-        await telegram_bot.notify_user(
-            creator_tid,
-            f"⚔️ В вашу битву кейсов «{case_title}» присоединился {opponent_label} — "
-            "битва разыграна. Результат смотрите в приложении.",
-        )
+    for chat_id, text in notifications:
+        await telegram_bot.notify_user(chat_id, text)
     return view
 
 

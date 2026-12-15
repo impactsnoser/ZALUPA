@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type BattleCase, type BattleRoom } from "../api";
 import { CASES as CASE_DEFS } from "../data/cases";
 import { fmt } from "../lib/format";
+import { tg } from "../telegram";
 import { PALETTES } from "../ui/GiftBox";
 import { Ton } from "../ui/Icons";
 
@@ -46,8 +47,9 @@ function BattleReel({ battle, prize, otherPrize, playerIndex, label, duration }:
   );
 }
 
-export default function CaseBattleGame({ telegramId, starsPerTon, onDeposit, onChanged }: {
+export default function CaseBattleGame({ telegramId, starsPerTon, onDeposit, onChanged, initialBattleId, onInitialBattleHandled }: {
   telegramId: number; starsPerTon: number; onDeposit: () => void; onChanged: () => void;
+  initialBattleId?: string | null; onInitialBattleHandled?: () => void;
 }) {
   const [cases, setCases] = useState<BattleCase[]>([]);
   const [selectedCase, setSelectedCase] = useState("");
@@ -57,6 +59,40 @@ export default function CaseBattleGame({ telegramId, starsPerTon, onDeposit, onC
   const [error, setError] = useState("");
   const [revealedBattleId, setRevealedBattleId] = useState<string | null>(null);
   const [revealDeadline, setRevealDeadline] = useState(0);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const handledInitialRef = useRef(false);
+
+  useEffect(() => {
+    setLinkCopied(false);
+  }, [battle?.battle_id]);
+
+  // Deep-link battle_<id>: присоединяемся один раз при открытии игры.
+  useEffect(() => {
+    if (!initialBattleId || handledInitialRef.current) return;
+    handledInitialRef.current = true;
+    void act(async () => {
+      const joined = await api.joinBattle(telegramId, initialBattleId);
+      onInitialBattleHandled?.();
+      return joined;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBattleId, telegramId]);
+
+  async function shareRoom() {
+    if (!battle) return;
+    const link = `https://t.me/PresentKleinbot?start=battle_${battle.battle_id}`;
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Залетай в битву кейсов ⚔️")}`;
+    if (tg?.openTelegramLink) {
+      tg.openTelegramLink(shareUrl);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      setLinkCopied(true);
+    } catch {
+      setError(link);
+    }
+  }
 
   function applyBattle(updated: BattleRoom) {
     if (updated.status === "completed" && updated.result) {
@@ -181,6 +217,7 @@ export default function CaseBattleGame({ telegramId, starsPerTon, onDeposit, onC
             <b>Комната создана</b>
             <span>{battle.case.title} · ставка {fmt(battle.bet_ton)} TON</span>
             <small>{statusMessage}</small>
+            <button className="btn secondary wide" disabled={busy} onClick={() => void shareRoom()}>{linkCopied ? "Ссылка скопирована ✅" : "🔗 Поделиться комнатой"}</button>
             <button className="btn secondary wide" disabled={busy} onClick={() => void act(() => api.cancelBattle(telegramId, battle.battle_id))}>Отменить и вернуть ставку</button>
           </div>
         )}

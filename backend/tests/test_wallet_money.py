@@ -151,6 +151,9 @@ def test_welcome_text_plain_and_referred():
     referred = wallet._welcome_text("", referred=True)
     assert "пригласил друг" in referred
 
+    battle = wallet._welcome_text("", referred=False, battle_invite=True)
+    assert "битву кейсов" in battle
+
 
 def test_welcome_markup(monkeypatch):
     monkeypatch.setattr(wallet, "WEBAPP_URL", "https://example.com/app")

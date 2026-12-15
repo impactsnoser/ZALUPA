@@ -927,7 +927,7 @@ async def _list_promos(session: AsyncSession) -> str:
     return "\n".join(lines)
 
 
-def _welcome_text(first_name: str, referred: bool) -> str:
+def _welcome_text(first_name: str, referred: bool, battle_invite: bool = False) -> str:
     """Текст приветствия на /start в боте."""
     name = (first_name or "").strip()
     lines = [
@@ -941,6 +941,8 @@ def _welcome_text(first_name: str, referred: bool) -> str:
     if referred:
         lines.append("")
         lines.append("🎉 Вас пригласил друг — спасибо ему за наводку!")
+    if battle_invite:
+        lines.append("⚔️ Вас пригласили в битву кейсов — откройте приложение, и комната подхватится сама.")
     lines.append("")
     lines.append("Нажмите кнопку ниже, чтобы открыть приложение 👇")
     return "\n".join(lines)
@@ -957,8 +959,10 @@ def _welcome_markup() -> dict | None:
     }
 
 
-async def _send_welcome(session: AsyncSession, sender_id: int, first_name: str) -> None:
-    """Приветственное письмо на /start (с учётом реферальной привязки)."""
+async def _send_welcome(
+    session: AsyncSession, sender_id: int, first_name: str, start_param: str = ""
+) -> None:
+    """Приветственное письмо на /start (рефералка + приглашение в битву)."""
     referred = False
     try:
         user = await session.scalar(
@@ -969,7 +973,9 @@ async def _send_welcome(session: AsyncSession, sender_id: int, first_name: str) 
         referred = False
     await telegram_bot.send_message(
         sender_id,
-        _welcome_text(first_name, referred),
+        _welcome_text(
+            first_name, referred, battle_invite=start_param.startswith("battle_")
+        ),
         reply_markup=_welcome_markup(),
     )
 
@@ -1106,10 +1112,12 @@ async def telegram_webhook(
 
         if command_token == "/start":
             try:
+                start_parts = raw_text.split()
                 await _send_welcome(
                     session,
                     sender_id,
                     str((message.get("from") or {}).get("first_name") or ""),
+                    start_param=start_parts[1] if len(start_parts) > 1 else "",
                 )
             except telegram_bot.BotApiError as exc:
                 log.warning("welcome: %s", exc)
