@@ -45,6 +45,7 @@ from config import (
 )
 from database import (
     DATABASE_URL,
+    Gift,
     GiftWithdrawal,
     InventoryItem,
     SessionLocal,
@@ -1243,6 +1244,49 @@ async def vault_status(session: AsyncSession) -> dict:
     )
     vg_counts: dict[str, int] = {row[0]: int(row[1]) for row in vg_stats.all()}
 
+    # Шопинг-лист банка: подарки, которых не хватает под живую очередь.
+    # pending > available по названию — именно это надо докупить в банк.
+    pending_rows = (
+        await session.execute(
+            select(GiftWithdrawal.gift_name, func.count(GiftWithdrawal.id))
+            .where(GiftWithdrawal.status.in_((WITHDRAWAL_QUEUED, WITHDRAWAL_PROCESSING)))
+            .group_by(GiftWithdrawal.gift_name)
+        )
+    ).all()
+    held_rows = (
+        await session.execute(
+            select(Gift.name, func.count(InventoryItem.id))
+            .join(InventoryItem, InventoryItem.gift_id == Gift.id)
+            .where(Gift.is_nft.is_(True))
+            .group_by(Gift.name)
+        )
+    ).all()
+    avail_rows = (
+        await session.execute(
+            select(func.lower(VaultGift.base_name), func.count(VaultGift.id))
+            .where(VaultGift.status == VAULT_AVAILABLE)
+            .group_by(func.lower(VaultGift.base_name))
+        )
+    ).all()
+    held_by_lc = {(name or "").casefold(): int(count) for name, count in held_rows}
+    avail_by_lc = {(name or ""): int(count) for name, count in avail_rows if name}
+    missing_gifts = []
+    for gift_name, pending_count in pending_rows:
+        key = (gift_name or "").casefold()
+        available = avail_by_lc.get(key, 0)
+        shortfall = int(pending_count) - available
+        if shortfall > 0:
+            missing_gifts.append(
+                {
+                    "name": gift_name,
+                    "pending": int(pending_count),
+                    "available": available,
+                    "shortfall": shortfall,
+                    "in_inventories": held_by_lc.get(key, 0),
+                }
+            )
+    missing_gifts.sort(key=lambda item: (-item["shortfall"], item["name"] or ""))
+
     stock: list[dict] = []
     stock_error = ""
     if backend_name is not None:
@@ -1320,6 +1364,7 @@ async def vault_status(session: AsyncSession) -> dict:
             "missing": vg_counts.get(VAULT_MISSING, 0),
         },
         "available_gifts": available[:60],
+        "missing_gifts": missing_gifts[:20],
         "stock_error": stock_error,
         "queue": stats,
         "worker": worker_status(),

@@ -261,6 +261,7 @@ export interface VaultStatus {
   gifts_in_bank: number;
   bank_stars_balance?: number | null;
   available_gifts: { name: string; count: number }[];
+  missing_gifts?: { name: string; pending: number; available: number; shortfall: number; in_inventories: number }[];
   stock_error: string;
   queue: {
     queued: number;

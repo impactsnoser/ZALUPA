@@ -631,7 +631,7 @@ async def test_vault_status_includes_bank_stars(session):
         return result
 
     session.execute = AsyncMock(
-        side_effect=[exec_result([]), exec_result([])]
+        side_effect=[exec_result([]) for _ in range(5)]
     )
     with patch("gift_vault.backend", new=AsyncMock(return_value=("userbot", None))), \
         patch.object(gift_vault.gift_userbot, "stock", new=AsyncMock(return_value=[])), \
@@ -641,4 +641,31 @@ async def test_vault_status_includes_bank_stars(session):
         status = await gift_vault.vault_status(session)
     assert status["bank_stars_balance"] == 4242
     assert status["gifts_in_bank"] == 0
+
+
+async def test_vault_status_missing_gifts_shortfall(session):
+    def exec_result(rows):
+        result = MagicMock()
+        result.all.return_value = rows
+        return result
+
+    session.execute = AsyncMock(
+        side_effect=[
+            exec_result([]),  # queue stats
+            exec_result([]),  # vault gift counts
+            exec_result([("Heart Locket", 2)]),  # pending по названию
+            exec_result([("Heart Locket", 5), ("Swiss Watch", 3)]),  # у игроков
+            exec_result([("swiss watch", 1)]),  # available в банке (lower)
+        ]
+    )
+    with patch("gift_vault.backend", new=AsyncMock(return_value=("userbot", None))), \
+        patch.object(gift_vault.gift_userbot, "stock", new=AsyncMock(return_value=[])), \
+        patch.object(
+            gift_vault.gift_userbot, "stars_balance", new=AsyncMock(return_value=None)
+        ):
+        status = await gift_vault.vault_status(session)
+
+    assert status["missing_gifts"] == [
+        {"name": "Heart Locket", "pending": 2, "available": 0, "shortfall": 2, "in_inventories": 5}
+    ]
 

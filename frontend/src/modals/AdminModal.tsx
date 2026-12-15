@@ -510,6 +510,18 @@ export default function AdminModal({
             {vault.ready && vault.available_gifts.length === 0 && (
               <p className="vault-hint">В банке нет подарков, доступных для передачи.</p>
             )}
+            {vault.missing_gifts && vault.missing_gifts.length > 0 && (
+              <>
+                <p className="vault-hint">🛒 Не хватает в банке под очередь:</p>
+                <div className="vault-stock">
+                  {vault.missing_gifts.map((gift) => (
+                    <span key={gift.name} className="vault-chip">
+                      {gift.name} · надо ещё {gift.shortfall} (в очереди {gift.pending}, доступно {gift.available})
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
             <p className="vault-hint">
               Вывод полностью автоматический: очередь проверяется каждые {vault.poll_seconds} с.
               {vault.stock_error ? ` Ошибка чтения банка: ${vault.stock_error}` : ""}
