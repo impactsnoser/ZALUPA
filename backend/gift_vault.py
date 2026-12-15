@@ -77,7 +77,9 @@ WITHDRAWAL_CANCELLED = "cancelled"
 _worker_task: asyncio.Task | None = None
 _worker_last_pass: float = 0.0
 _pass_lock = asyncio.Lock()
-_last_sync: float = 0.0
+# Старт «в прошлом», чтобы первый синк не ждал интервал на свежем хосте,
+# где monotonic() ещё мал и сентинел 0.0 сравнивается некорректно.
+_last_sync: float = time.monotonic() - VAULT_SYNC_INTERVAL_SECONDS
 
 # SQLite (локальная разработка) не умеет FOR UPDATE / SKIP LOCKED —
 # такие запросы там просто не нужны, поэтому блокировку строк включаем
@@ -1005,7 +1007,11 @@ async def _send_alert(key: str, text: str) -> bool:
     if not VAULT_ALERTS_ENABLED or not DIGEST_CHAT_IDS:
         return False
     now = time.monotonic()
-    if now - _alert_last_sent.get(key, 0.0) < ALERT_THROTTLE_SECONDS:
+    # NB: без сентинела 0.0 — на свежезагруженном хосте monotonic() может
+    # быть меньше окна троттлинга, и «никогда не отправляли» ложно
+    # срабатывало как «отправляли только что» (CI падал именно на этом).
+    last_sent = _alert_last_sent.get(key)
+    if last_sent is not None and now - last_sent < ALERT_THROTTLE_SECONDS:
         return False
     _alert_last_sent[key] = now
     sent = False

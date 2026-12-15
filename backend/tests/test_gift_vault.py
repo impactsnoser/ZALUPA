@@ -540,6 +540,18 @@ async def test_send_alert_throttles_same_key(monkeypatch):
     assert send.call_count == 2
 
 
+async def test_send_alert_fresh_host_small_monotonic(monkeypatch):
+    # Регрессия CI: на свежем раннере monotonic() < окна троттлинга,
+    # и сентинел 0.0 ложно считался «только что отправляли».
+    monkeypatch.setattr(gift_vault, "DIGEST_CHAT_IDS", {111})
+    monkeypatch.setattr(gift_vault, "_alert_last_sent", {})
+    send = AsyncMock()
+    with patch("gift_vault.telegram_bot.send_message", new=send), \
+        patch.object(gift_vault.time, "monotonic", return_value=100.0):
+        assert await gift_vault._send_alert("session_dead", "текст") is True
+    assert send.call_count == 1
+
+
 async def test_send_alert_no_recipients(monkeypatch):
     monkeypatch.setattr(gift_vault, "DIGEST_CHAT_IDS", set())
     monkeypatch.setattr(gift_vault, "_alert_last_sent", {})
