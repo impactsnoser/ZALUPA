@@ -255,7 +255,7 @@ type NullableNumberRef = { current: number | null };
 type BoolRef = { current: boolean };
 type TextRef = { current: HTMLSpanElement | null };
 type StringRef = { current: string };
-type ClockRef = { current: { startedAtMs: number } | null };
+type ClockRef = { current: { elapsed: number; receivedAtMs: number } | null };
 
 /**
  * Вся движущаяся графика рисуется на canvas.
@@ -318,6 +318,7 @@ function RocketScene({
 
     let shown = 1;
     let lastReset = resetRef.current;
+    let lastFrameMs = performance.now();
 
     const render = () => {
       const time = performance.now() / 1000;
@@ -334,13 +335,18 @@ function RocketScene({
         target = frozen;
       } else if (status === "flying") {
         const clock = clockRef.current;
-        const elapsed = clock ? Math.max(0, (Date.now() - clock.startedAtMs) / 1000) : 0;
+        const elapsed = clock ? clock.elapsed + (Date.now() - clock.receivedAtMs) / 1000 : 0;
         target = multFromElapsed(elapsed);
       } else {
         target = 1;
       }
 
-      shown += (target - shown) * 0.4;
+      // Сглаживание по времени, а не на кадр: на слабых устройствах
+      // с пробылкой FPS коэффициент 0.4 запаздывал заметно.
+      const nowMs = performance.now();
+      const dtSec = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
+      shown += (target - shown) * (1 - Math.exp(-dtSec * 14));
       shownRef.current = shown;
 
       if (multRef.current) {
@@ -429,7 +435,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const cashRef = useRef<HTMLSpanElement>(null);
   const betRef = useRef(1);
   const statusRef = useRef<string>("waiting");
-  const clockRef = useRef<{ startedAtMs: number } | null>(null);
+  const clockRef = useRef<{ elapsed: number; receivedAtMs: number } | null>(null);
   const frozenRef = useRef<number | null>(null);
   const crashedRef = useRef(false);
   const resetRef = useRef(0);
@@ -467,7 +473,6 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
     const tick = () => {
       if (polling.current || stopped) return;
       polling.current = true;
-      const sentAt = Date.now();
       void api
         .rocketRound(telegramId)
         .then((result) => {
@@ -486,17 +491,13 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
           crashedRef.current = result.status === "finished";
 
           if (result.status === "flying") {
-            // Синхронизация часов: серверный старт полёта + offset,
-            // оценённый по середине RTT. Иначе множитель отстаёт на время
-            // доставки ответа и поллинга.
-            if (
-              typeof result.flying_started_at_ms === "number" &&
-              typeof result.server_time_ms === "number"
-            ) {
-              const offset = result.server_time_ms - (sentAt + receivedAt) / 2;
-              clockRef.current = { startedAtMs: result.flying_started_at_ms + offset };
-            } else if (typeof result.elapsed === "number") {
-              clockRef.current = { startedAtMs: receivedAt - result.elapsed * 1000 };
+            // Якорь — серверный elapsed в момент генерации ответа.
+            // Между поллингами множитель экстраполируется по локальному
+            // времени от момента получения ответа: отставание — только
+            // время обратного пути (~десятки мс), а фазы раунда двигает
+            // серверный тикер, поэтому накопленной задержки больше нет.
+            if (typeof result.elapsed === "number") {
+              clockRef.current = { elapsed: result.elapsed, receivedAtMs: receivedAt };
             }
             frozenRef.current = null;
           } else if (result.status === "finished") {
@@ -516,10 +517,8 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
             !autoFiredRef.current &&
             clockRef.current
           ) {
-            const elapsedNow = Math.max(
-              0,
-              (Date.now() - clockRef.current.startedAtMs) / 1000,
-            );
+            const elapsedNow =
+              clockRef.current.elapsed + (Date.now() - clockRef.current.receivedAtMs) / 1000;
             const currentMult = multFromElapsed(elapsedNow);
             if (currentMult >= autoTargetRef.current) {
               autoFiredRef.current = true;
