@@ -25,7 +25,17 @@ jobs:
       - name: Compile check
         run: python -m compileall -q .
       - name: Tests
-        run: python -m pytest -q
+        shell: bash
+        run: |
+          set +e
+          python -m pytest -q --tb=short 2>&1 | tee pytest-ci.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "--- pytest failures (mirrored to annotations) ---"
+            grep -E "^FAILED|^ERROR|assert|Error" pytest-ci.log | tail -30 | while IFS= read -r line; do echo "::error title=pytest::$line"; done
+            tail -60 pytest-ci.log | while IFS= read -r line; do echo "::error title=pytest-tail::$line"; done
+          fi
+          exit $status
 
   frontend:
     runs-on: ubuntu-latest
