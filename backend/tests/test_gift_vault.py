@@ -606,6 +606,24 @@ async def test_check_alerts_quiet_when_healthy(session):
     send_alert.assert_not_called()
 
 
+async def test_worker_start_delay_before_first_pass(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(gift_vault, "VAULT_WORKER_START_DELAY_SECONDS", 0.25)
+    run_pass = AsyncMock()
+    with patch.object(gift_vault, "run_pass", new=run_pass), \
+        patch.object(gift_vault, "sync_vault_stock", new=AsyncMock(return_value={"error": ""})), \
+        patch.object(gift_vault, "check_vault_alerts", new=AsyncMock()):
+        await gift_vault.start_worker()
+        try:
+            await asyncio.sleep(0.05)
+            run_pass.assert_not_called()
+            await asyncio.sleep(0.35)
+            assert run_pass.await_count >= 1
+        finally:
+            await gift_vault.stop_worker()
+
+
 async def test_vault_status_includes_bank_stars(session):
     def exec_result(rows):
         result = MagicMock()

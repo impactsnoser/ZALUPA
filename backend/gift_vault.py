@@ -40,6 +40,7 @@ from config import (
     VAULT_LOW_STARS_THRESHOLD,
     VAULT_TRANSFER_STAR_LIMIT,
     VAULT_SYNC_INTERVAL_SECONDS,
+    VAULT_WORKER_START_DELAY_SECONDS,
     VAULT_RESERVE_REQUIRED,
 )
 from database import (
@@ -1151,6 +1152,8 @@ async def worker_loop() -> None:
     """Фоновый воркер: разбирает очередь и периодически синхронизирует сток."""
     global _worker_last_pass
     log.info("vault worker started (poll=%ss)", POLL_SECONDS)
+    if VAULT_WORKER_START_DELAY_SECONDS > 0:
+        await asyncio.sleep(VAULT_WORKER_START_DELAY_SECONDS)
     while True:
         try:
             await run_pass()

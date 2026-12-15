@@ -148,6 +148,14 @@ VAULT_TRANSFER_STAR_LIMIT = max(0, _env_int("VAULT_TRANSFER_STAR_LIMIT", 0))
 # Как часто синхронизировать сток банка с локальной таблицей VaultGift (сек).
 VAULT_SYNC_INTERVAL_SECONDS = max(60, _env_int("VAULT_SYNC_INTERVAL_SECONDS", 300))
 
+# Задержка первого запуска воркера банка после старта процесса (сек).
+# При передеплое новый контейнер стартует раньше, чем старый умирает:
+# если оба сразу ходят в Telegram одной сессией с разных IP, Telegram
+# отзывает auth-ключ. Пауза даёт старому контейнеру гарантированно умереть.
+VAULT_WORKER_START_DELAY_SECONDS = max(
+    0, _env_int("VAULT_WORKER_START_DELAY_SECONDS", 60)
+)
+
 # Алерты админам в бота о проблемах банка (мёртвая сессия, зависшая очередь,
 # всплеск failed, низкий баланс Stars, пустой сток при живой очереди).
 # Получатели — DIGEST_CHAT_IDS. VAULT_LOW_STARS_THRESHOLD — порог баланса
