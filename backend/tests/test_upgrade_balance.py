@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+import database
 import main
 
 
@@ -37,6 +38,24 @@ async def test_upgrade_rejects_gifts_plus_balance():
         )
     assert excinfo.value.status_code == 400
     assert "подарки и баланс" in excinfo.value.detail
+
+
+async def test_migrate_upgrades_drops_not_null_on_postgres():
+    conn = MagicMock()
+    conn.dialect.name = "postgresql"
+    conn.execute = AsyncMock()
+    await database._migrate_upgrades(conn)
+    statement = str(conn.execute.call_args.args[0])
+    assert "DROP NOT NULL" in statement
+    assert "from_gift_id" in statement
+
+
+async def test_migrate_upgrades_skips_sqlite():
+    conn = MagicMock()
+    conn.dialect.name = "sqlite"
+    conn.execute = AsyncMock()
+    await database._migrate_upgrades(conn)
+    conn.execute.assert_not_called()
 
 
 async def test_upgrade_rejects_empty_stake():

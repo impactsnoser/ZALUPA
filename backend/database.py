@@ -741,6 +741,20 @@ async def _migrate_promo_codes(connection) -> None:
         ))
 
 
+async def _migrate_upgrades(connection) -> None:
+    """Баланс-ставка апгрейда пишет from_gift_id=NULL.
+
+    В старой прод-схеме колонка была NOT NULL (модель с тех пор стала
+    nullable, но create_all существующие колонки не меняет) — из-за этого
+    чистый баланс-апгрейд падал с NotNullViolation. DROP NOT NULL в PG
+    идемпотентен. На SQLite старые базы не трогаем (ALTER COLUMN нет).
+    """
+    if connection.dialect.name == "postgresql":
+        await connection.execute(
+            text("ALTER TABLE upgrades ALTER COLUMN from_gift_id DROP NOT NULL")
+        )
+
+
 async def init_db() -> None:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -749,6 +763,7 @@ async def init_db() -> None:
         await _migrate_game_return_factor(connection)
         await _migrate_gift_withdrawals(connection)
         await _migrate_promo_codes(connection)
+        await _migrate_upgrades(connection)
 
 
 async def seed_db() -> None:
