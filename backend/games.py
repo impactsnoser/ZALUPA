@@ -111,6 +111,11 @@ def _ton_to_stars(value: float) -> int:
     return max(1, int(round(value * STARS_PER_TON)))
 
 
+def _award_snowflake(user: User, count: float = 1) -> None:
+    """Зимний ивент: +снежинка за ставку в игре (обмен — wallet._winter_status)."""
+    user.snowflakes = int(user.snowflakes or 0) + count
+
+
 CASE_LUCK_PREFIX = "case_luck:"
 
 
@@ -286,6 +291,8 @@ async def open_case(
             reference=case["id"],
         )
 
+    if not is_free:
+        _award_snowflake(user)
     prize = _draw_prize(case, luck, return_factor)
     # «Ничего» — проигрышный исход: ставка уже списана, больше ничего не начисляем.
     is_nothing = prize.get("kind") == "nothing"
@@ -404,6 +411,7 @@ async def open_cases_many(
         label=f"Кейс «{case['title']}» ×{req.count}",
         reference=case["id"],
     )
+    _award_snowflake(user, req.count)
 
     results: list[dict] = []
     total_prize_stars = 0
@@ -628,6 +636,7 @@ async def create_battle(
             raise HTTPException(status_code=400, detail="Недостаточно средств")
         user.balance_stars -= bet_stars
         _add_transaction(session, user, amount=-bet_stars, kind="case_battle_bet", label=f"Битва кейсов «{case['title']}»")
+        _award_snowflake(user)
         battle = CaseBattle(
             id=secrets.token_hex(6), creator_id=user.id, case_id=case["id"],
             bet_stars=bet_stars, status="waiting",
@@ -677,6 +686,7 @@ async def join_battle(
                 raise HTTPException(status_code=400, detail="Недостаточно средств")
             user.balance_stars -= battle.bet_stars
             _add_transaction(session, user, amount=-battle.bet_stars, kind="case_battle_bet", label=f"Битва кейсов «{_case(battle.case_id)['title']}»")
+            _award_snowflake(user)
 
             case = _case(battle.case_id)
             case_luck = await _case_luck(session, case["id"])
@@ -784,6 +794,7 @@ async def rematch_battle(
             raise HTTPException(status_code=400, detail="Недостаточно средств")
         user.balance_stars -= bet_stars
         _add_transaction(session, user, amount=-bet_stars, kind="case_battle_bet", label=f"Битва кейсов «{case['title']}» (рематч)")
+        _award_snowflake(user)
         battle = CaseBattle(
             id=secrets.token_hex(6), creator_id=user.id, case_id=case["id"],
             bet_stars=bet_stars, status="waiting",
@@ -944,6 +955,7 @@ async def start_mines(
             kind="mines_bet",
             label="Мины: ставка",
         )
+        _award_snowflake(user)
 
         mines = sorted(secrets.SystemRandom().sample(range(MINES_CELLS), req.mines))
         game = MinesSession(
@@ -1410,6 +1422,7 @@ async def rocket_bet(
             kind="rocket_bet",
             label="Ракетка: ставка",
         )
+        _award_snowflake(user)
 
         bet = RocketBet(
             round_id=round_.id,

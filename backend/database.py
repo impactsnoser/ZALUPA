@@ -118,6 +118,8 @@ class User(Base):
     ref_code: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     # ID пользователя-пригласившего (для реферальной системы).
     referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # Зимний ивент: снежинки за ставки в играх, тратятся на Stars.
+    snowflakes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -649,7 +651,8 @@ async def _migrate_users(connection) -> None:
                 ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE,
                 ADD COLUMN IF NOT EXISTS luck_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0,
                 ADD COLUMN IF NOT EXISTS ref_code VARCHAR UNIQUE,
-                ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id)
+                ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id),
+                ADD COLUMN IF NOT EXISTS snowflakes INTEGER NOT NULL DEFAULT 0
                 """
             )
         )
@@ -674,6 +677,10 @@ async def _migrate_users(connection) -> None:
         if "referred_by" not in existing:
             await connection.execute(
                 text("ALTER TABLE users ADD COLUMN referred_by INTEGER REFERENCES users(id)")
+            )
+        if "snowflakes" not in existing:
+            await connection.execute(
+                text("ALTER TABLE users ADD COLUMN snowflakes INTEGER NOT NULL DEFAULT 0")
             )
 
 

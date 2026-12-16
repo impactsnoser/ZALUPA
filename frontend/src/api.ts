@@ -183,6 +183,20 @@ export interface SellAllResult extends SellResult {
   sold_count: number;
 }
 
+export interface WinterStatus {
+  snowflakes: number;
+  rate_stars_per_flake: number;
+  min_exchange: number;
+}
+
+export interface WinterExchangeResult extends WinterStatus {
+  exchanged: number;
+  reward_stars: number;
+  reward_ton: number;
+  balance_stars: number;
+  balance_ton: number;
+}
+
 export type WithdrawalStatus =
   | "queued"
   | "processing"
@@ -741,6 +755,13 @@ export const api = {
     request<WithdrawResult>(`/api/inventory/withdraw-item?telegram_id=${telegramId}`, {
       method: "POST",
       body: JSON.stringify({ inventory_id: inventoryId }),
+    }),
+  winterStatus: (telegramId: number) =>
+    request<WinterStatus>(`/api/winter/status?telegram_id=${telegramId}`),
+  winterExchange: (telegramId: number, snowflakes: number) =>
+    request<WinterExchangeResult>(`/api/winter/exchange?telegram_id=${telegramId}`, {
+      method: "POST",
+      body: JSON.stringify({ telegram_id: telegramId, snowflakes }),
     }),
   getWithdrawals: (telegramId: number) =>
     request<WithdrawalsResponse>(`/api/inventory/withdrawals/${telegramId}`),
