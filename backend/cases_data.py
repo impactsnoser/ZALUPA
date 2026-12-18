@@ -247,22 +247,6 @@ CASES: list[dict] = [
         ],
     },
     {
-        "id": "allin",
-        "title": "Всё или ничего",
-        "price": 10,
-        "box": "steel",
-        "prizes": [
-            {"id": "allin-nothing", "name": "Ничего", "value": 0, "image": "cross.svg", "weight": 9696, "rarity": 1, "kind": "nothing"},
-            {"id": "vicecream", "name": "Vice Cream", "value": 4.69, "image": "vicecream.png", "weight": 180, "rarity": 2},
-            {"id": "lovepotion", "name": "Love Potion", "value": 17.4, "image": "lovepotion.png", "weight": 70, "rarity": 3},
-            {"id": "bondedring", "name": "Bonded Ring", "value": 47.7, "image": "bondedring.png", "weight": 30, "rarity": 4},
-            {"id": "swisswatch", "name": "Swiss Watch", "value": 65.6, "image": "swisswatch.png", "weight": 12, "rarity": 5},
-            {"id": "durovsglasses", "name": "Durov's Glasses", "value": 148.6, "image": "durovsglasses.png", "weight": 5, "rarity": 6},
-            {"id": "heroichelmet", "name": "Heroic Helmet", "value": 186.9, "image": "heroichelmet.png", "weight": 2, "rarity": 7},
-            {"id": "plushpepe", "name": "Plush Pepe", "value": 6999, "image": "plushpepe.png", "weight": 5, "rarity": 8},
-        ],
-    },
-    {
         "id": "newyear",
         "title": "Новогодний",
         "price": 12,

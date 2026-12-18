@@ -240,19 +240,6 @@ const RAW: { id: string; title: string; price: number; box: string; free?: boole
     ],
   },
   {
-    id: "allin", title: "Всё или ничего", price: 10, box: "steel",
-    prizes: [
-      ["allin-nothing", "Ничего", 0, "cross.svg", 9696, 1, "nothing"],
-      ["vicecream", "Vice Cream", 4.69, "vicecream.png", 180, 2],
-      ["lovepotion", "Love Potion", 17.4, "lovepotion.png", 70, 3],
-      ["bondedring", "Bonded Ring", 47.7, "bondedring.png", 30, 4],
-      ["swisswatch", "Swiss Watch", 65.6, "swisswatch.png", 12, 5],
-      ["durovsglasses", "Durov's Glasses", 148.6, "durovsglasses.png", 5, 6],
-      ["heroichelmet", "Heroic Helmet", 186.9, "heroichelmet.png", 2, 7],
-      ["plushpepe", "Plush Pepe", 6999, "plushpepe.png", 5, 8],
-    ],
-  },
-  {
     id: "newyear", title: "Новогодний", price: 12, box: "gold",
     prizes: [
       ["candycane", "Candy Cane", 4.84, "candycane.png", 1180, 1],
