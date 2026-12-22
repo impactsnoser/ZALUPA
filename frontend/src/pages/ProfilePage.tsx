@@ -118,6 +118,7 @@ export default function ProfilePage({
   onSold,
   onReward,
   onMenu,
+  refLoadInventory,
 }: {
   name: string;
   initial: string;
@@ -134,6 +135,7 @@ export default function ProfilePage({
   onSold: (result: SellResult) => void;
   onReward?: (balanceTon: number, message: string) => void;
   onMenu: (label: string) => void;
+  refLoadInventory?: React.MutableRefObject<() => void>;
 }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,6 +164,18 @@ export default function ProfilePage({
       setLoading(false);
     }
   }, [telegramId]);
+
+  // Регистрируем loadInventory в рефе, чтобы CaseModal мог его вызвать
+  useEffect(() => {
+    if (refLoadInventory) {
+      refLoadInventory.current = loadInventory;
+    }
+    return () => {
+      if (refLoadInventory) {
+        refLoadInventory.current = () => {};
+      }
+    };
+  }, [loadInventory, refLoadInventory]);
 
   const loadWithdrawals = useCallback(async () => {
     try {

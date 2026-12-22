@@ -105,6 +105,7 @@ export default function CaseModal({
   onClose,
   onDeposit,
   onCredited,
+  onInventoryUpdate,
 }: {
   caseDef: CaseDef;
   telegramId: number;
@@ -114,6 +115,7 @@ export default function CaseModal({
   onClose: () => void;
   onDeposit: () => void;
   onCredited: () => void;
+  onInventoryUpdate?: () => void;
 }) {
   const tonRate = starsPerTon > 0 ? starsPerTon : 100;
   const sorted = useMemo(() => [...def.prizes].sort((a, b) => b.value - a.value), [def]);
@@ -279,6 +281,7 @@ export default function CaseModal({
         setX(centerOffset(ACTIVE_AT));
       // Обновляем баланс и историю в родителе.
       void onCredited();
+      void onInventoryUpdate?.();
       if (isFree) setUsedToday(true);
       tg?.HapticFeedback?.notificationOccurred(
         won.kind === "nothing" ? "error" : won.value >= def.price ? "success" : "warning",
@@ -318,6 +321,7 @@ export default function CaseModal({
         setBusy(false);
         tg?.HapticFeedback?.notificationOccurred("success");
         void onCredited();
+        void onInventoryUpdate?.();
         if (isFree) setUsedToday(true);
       }, BULK_SPIN_MS + 100);
     };
@@ -349,6 +353,7 @@ export default function CaseModal({
       setSoldTon(result.sold_ton);
       setPrizeAction("sold");
       void onCredited();
+      void onInventoryUpdate?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось продать подарок");
     } finally {

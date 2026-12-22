@@ -96,6 +96,7 @@ export default function App() {
   // balanceStars kept only for internal API compatibility; UI shows TON only
   const [tonEnabled, setTonEnabled] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const loadInventoryRef = useRef<() => void>(() => {});
   const [activityCount, setActivityCount] = useState(0);
   const [bestDrop, setBestDrop] = useState<BestDrop | null>(null);
   const [favoriteCase, setFavoriteCase] = useState<FavoriteCase | null>(null);
@@ -304,6 +305,7 @@ export default function App() {
                   ? setPromoOpen(true)
                   : setInfo(l)
             }
+            refLoadInventory={loadInventoryRef}
           />
         )}
       </main>
@@ -367,6 +369,7 @@ export default function App() {
             onClose={() => setCaseId(null)}
             onDeposit={() => (setCaseId(null), setDepositOpen(true))}
             onCredited={refreshWallet}
+            onInventoryUpdate={loadInventoryRef.current}
           />
         </Suspense>
       )}
