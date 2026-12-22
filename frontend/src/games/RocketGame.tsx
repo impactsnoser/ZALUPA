@@ -255,7 +255,7 @@ type NullableNumberRef = { current: number | null };
 type BoolRef = { current: boolean };
 type TextRef = { current: HTMLSpanElement | null };
 type StringRef = { current: string };
-type ClockRef = { current: { elapsed: number; receivedAtMs: number } | null };
+type ClockRef = { current: { elapsed: number; receivedAtMs: number; confirmedMultiplier: number } | null };
 
 /**
  * Вся движущаяся графика рисуется на canvas.
@@ -336,7 +336,7 @@ function RocketScene({
       } else if (status === "flying") {
         const clock = clockRef.current;
         const elapsed = clock ? clock.elapsed + (Date.now() - clock.receivedAtMs) / 1000 : 0;
-        target = multFromElapsed(elapsed);
+        target = Math.min(multFromElapsed(elapsed), clock?.confirmedMultiplier ?? 1);
       } else {
         target = 1;
       }
@@ -346,7 +346,11 @@ function RocketScene({
       const nowMs = performance.now();
       const dtSec = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
-      shown += (target - shown) * (1 - Math.exp(-dtSec * 14));
+      if (status === "finished" && frozen !== null) {
+        shown = frozen;
+      } else {
+        shown += (target - shown) * (1 - Math.exp(-dtSec * 14));
+      }
       shownRef.current = shown;
 
       if (multRef.current) {
@@ -435,7 +439,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
   const cashRef = useRef<HTMLSpanElement>(null);
   const betRef = useRef(1);
   const statusRef = useRef<string>("waiting");
-  const clockRef = useRef<{ elapsed: number; receivedAtMs: number } | null>(null);
+  const clockRef = useRef<{ elapsed: number; receivedAtMs: number; confirmedMultiplier: number } | null>(null);
   const frozenRef = useRef<number | null>(null);
   const crashedRef = useRef(false);
   const resetRef = useRef(0);
@@ -497,7 +501,7 @@ export default function RocketGame({ balance, starsPerTon, telegramId, onBalance
             // время обратного пути (~десятки мс), а фазы раунда двигает
             // серверный тикер, поэтому накопленной задержки больше нет.
             if (typeof result.elapsed === "number") {
-              clockRef.current = { elapsed: result.elapsed, receivedAtMs: receivedAt };
+              clockRef.current = { elapsed: result.elapsed, receivedAtMs: receivedAt, confirmedMultiplier: result.multiplier };
             }
             frozenRef.current = null;
           } else if (result.status === "finished") {
