@@ -53,7 +53,7 @@ from database import (
     WalletTransaction,
     get_session,
 )
-from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
+from telegram_auth import get_init_data, verify_telegram_id, get_user
 
 log = logging.getLogger(__name__)
 
@@ -393,7 +393,7 @@ async def _find_ton_transfer(
 
 @router.get("/wallet/{telegram_id}")
 async def get_wallet(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
 
@@ -499,7 +499,7 @@ async def get_wallet(
 async def spend(
     request: Request,
     req: SpendRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Ручное списание с баланса. Только для админов."""
@@ -530,7 +530,7 @@ async def spend(
 async def credit(
     request: Request,
     req: CreditRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Ручное начисление баланса. Только для админов."""
@@ -556,7 +556,7 @@ async def credit(
 
 @router.get("/referrals/{telegram_id}")
 async def referral_stats(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Статистика приглашений: сколько друзей и сколько начислено бонусов."""
@@ -618,7 +618,7 @@ def _winter_status(user: User) -> dict:
 
 @router.get("/winter/status")
 async def winter_status(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
 ):
     """Сколько снежинок у игрока и курс обмена на Stars."""
     return _winter_status(user)
@@ -634,7 +634,7 @@ class WinterExchangeRequest(BaseModel):
 async def winter_exchange(
     request: Request,
     req: WinterExchangeRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Обменять снежинки на Stars (курс WINTER_STARS_PER_FLAKE, минимум 10)."""
@@ -674,7 +674,7 @@ async def winter_exchange(
 async def activate_promo(
     request: Request,
     req: PromoActivateRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Активирует промокод: списывает одну активацию и зачисляет звёзды."""
@@ -743,7 +743,7 @@ async def activate_promo(
 @router.post("/wallet/deposit/stars")
 async def deposit_stars(
     req: StarsDepositRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     if not TELEGRAM_BOT_TOKEN:
@@ -1263,7 +1263,7 @@ def _ton_payment_dict(payment: Payment) -> dict:
 async def deposit_ton(
     request: Request,
     req: TonDepositRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     if not TON_DEPOSIT_ADDRESS:
@@ -1300,7 +1300,7 @@ async def deposit_ton(
 async def create_tonconnect_deposit(
     request: Request,
     req: TonConnectDepositRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Create a TON transfer request for TON Connect; auth is bound to signed initData."""
@@ -1341,7 +1341,7 @@ async def create_tonconnect_deposit(
 @router.get("/deposits/{deposit_id}")
 async def get_tonconnect_deposit(
     deposit_id: str,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -1380,7 +1380,7 @@ async def get_tonconnect_deposit(
 async def check_ton_deposit(
     request: Request,
     req: TonCheckRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     payment = await session.scalar(

@@ -46,7 +46,7 @@ from database import (
     init_db,
     seed_db,
 )
-from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
+from telegram_auth import get_init_data, verify_telegram_id, get_user
 import telegram_bot
 import gift_vault
 import gift_userbot
@@ -288,10 +288,10 @@ async def list_gifts(session: AsyncSession = Depends(get_session)):
 
 @app.get("/api/user/{telegram_id}")
 async def get_user(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
-    # user уже проверен на доступ через get_user_with_access
+    # user уже проверен на доступ через get_user
     # Нужно подгрузить инвентарь
     await session.refresh(user, attribute_names=["inventory"])
     for item in user.inventory:
@@ -392,7 +392,7 @@ async def register(
 
 
 class SellItemRequest(BaseModel):
-    # telegram_id — в query (зависимость get_user_with_access), не в теле.
+    # telegram_id — в query (зависимость get_user), не в теле.
     inventory_id: int
 
 
@@ -403,7 +403,7 @@ class SellAllRequest(BaseModel):
 
 @app.get("/api/inventory/{telegram_id}")
 async def get_inventory(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Список предметов в инвентаре пользователя (подарки и призы из кейсов)."""
@@ -425,11 +425,11 @@ async def get_inventory(
 async def sell_inventory_item(
     request: Request,
     req: SellItemRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Продать предмет из инвентаря за звёзды (по курсу SELL_COEF)."""
-    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # Сессия уже в транзакции (get_user сделал SELECT) —
     # вложенный begin() падал с InvalidRequestError, коммитим явно.
     # Перезагружаем юзера с блокировкой
     user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
@@ -482,11 +482,11 @@ async def sell_inventory_item(
 async def sell_all_inventory(
     request: Request,
     req: SellAllRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Продать весь инвентарь одной атомарной операцией."""
-    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # Сессия уже в транзакции (get_user сделал SELECT) —
     # вложенный begin() падал с InvalidRequestError, коммитим явно.
     user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
     items = (
@@ -548,7 +548,7 @@ async def sell_all_inventory(
 async def withdraw_inventory_item(
     request: Request,
     req: SellItemRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Вывод настоящего подарка из банка в Telegram игрока.
@@ -567,7 +567,7 @@ async def withdraw_inventory_item(
             ),
         )
 
-    # Сессия уже в транзакции (get_user_with_access сделал SELECT) —
+    # Сессия уже в транзакции (get_user сделал SELECT) —
     # вложенный begin() падал с InvalidRequestError, коммитим явно.
     user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
     item = await session.scalar(
@@ -715,7 +715,7 @@ async def withdraw_inventory_item(
 
 @app.get("/api/inventory/withdrawals/{telegram_id}")
 async def get_withdrawals(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Статусы вывода игрока + готовность банка."""
@@ -738,7 +738,7 @@ async def get_withdrawals(
 async def cancel_withdrawal(
     request: Request,
     withdrawal_id: int,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Отменить свою заявку на вывод, пока она ждёт в очереди.
@@ -796,7 +796,7 @@ def _display_upgrade_roll(
 @limiter.limit("10/minute")
 async def upgrade(
     request: Request,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     content_type = request.headers.get("content-type", "")
@@ -835,7 +835,7 @@ async def upgrade(
     if len(inventory_ids) > 6:
         raise HTTPException(status_code=422, detail="Выберите не более 6 подарков")
 
-    # telegram_id уже проверен в get_user_with_access
+    # telegram_id уже проверен в get_user
     # req.telegram_id должен совпадать с user.telegram_id (проверено в зависимости)
 
     async with session.begin():
@@ -1095,7 +1095,7 @@ def _craft_gift(gift: dict, value_stars: int) -> dict:
 @app.post("/api/craft/quote")
 async def craft_quote(
     req: CraftRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Диапазон выпадения для набора предметов, без изменений в базе."""
@@ -1132,7 +1132,7 @@ async def craft_quote(
 async def craft_inventory(
     request: Request,
     req: CraftRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Переплавить 3–10 предметов в один подарок из каталога.

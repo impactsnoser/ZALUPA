@@ -52,7 +52,7 @@ from database import (
     get_session,
 )
 import gift_vault
-from telegram_auth import get_init_data, verify_telegram_id, get_user_with_access
+from telegram_auth import get_init_data, verify_telegram_id, get_user
 from wallet import _add_transaction, _user_by_telegram_id, stars_to_ton
 
 log = logging.getLogger(__name__)
@@ -207,7 +207,7 @@ async def list_cases(session: AsyncSession = Depends(get_session)):
 
 @router.get("/free-case-status")
 async def free_case_status(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Какие бесплатные кейсы уже открыты сегодня (по UTC)."""
@@ -224,7 +224,7 @@ async def free_case_status(
 
 @router.get("/case-subscriptions")
 async def case_subscriptions(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Статус подписки на обязательные каналы (для бесплатного кейса)."""
@@ -248,7 +248,7 @@ class CaseOpenRequest(BaseModel):
 async def open_case(
     request: Request,
     req: CaseOpenRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     case = await _live_case(session, req.case_id)
@@ -392,7 +392,7 @@ class CaseOpenManyRequest(BaseModel):
 async def open_cases_many(
     request: Request,
     req: CaseOpenManyRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Пакетное открытие кейса: N розыгрышей одной транзакцией.
@@ -596,7 +596,7 @@ async def battle_cases(session: AsyncSession = Depends(get_session)):
 
 @router.get("/battles/lobby")
 async def battle_lobby(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     now = int(datetime.now(timezone.utc).timestamp())
@@ -625,7 +625,7 @@ async def battle_lobby(
 
 @router.get("/battles/mine")
 async def my_battle(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     room = await session.scalar(
@@ -644,7 +644,7 @@ async def my_battle(
 async def create_battle(
     request: Request,
     req: BattleCreateRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     case = _case(req.case_id)
@@ -685,7 +685,7 @@ async def join_battle(
     request: Request,
     battle_id: str,
     req: BattleJoinRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     notifications: list[tuple[int, str]] = []
@@ -783,7 +783,7 @@ async def join_battle(
 async def rematch_battle(
     request: Request,
     battle_id: str,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Рематч после завершённой битвы: новая комната с теми же кейсом и ставкой.
@@ -852,7 +852,7 @@ async def rematch_battle(
 @router.get("/battles/{battle_id}")
 async def get_battle(
     battle_id: str,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     async with session.begin():
@@ -875,7 +875,7 @@ async def get_battle(
 async def cancel_battle(
     battle_id: str,
     req: BattleJoinRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     async with session.begin():
@@ -956,7 +956,7 @@ class MinesStartRequest(BaseModel):
 async def start_mines(
     request: Request,
     req: MinesStartRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     async with session.begin():
@@ -1021,7 +1021,7 @@ class MinesOpenRequest(MinesActionRequest):
 async def open_mine(
     request: Request,
     req: MinesOpenRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     async with session.begin():
@@ -1087,7 +1087,7 @@ async def open_mine(
 async def cashout_mines(
     request: Request,
     req: MinesActionRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     async with session.begin():
@@ -1356,7 +1356,7 @@ class RocketCashoutRequest(BaseModel):
 
 @router.get("/rocket/round")
 async def rocket_round(
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Текущий раунд: стадия, множитель, ставки всех игроков и ваша ставка."""
@@ -1414,7 +1414,7 @@ async def rocket_round(
 async def rocket_bet(
     request: Request,
     req: RocketBetRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Сделать ставку в текущем раунде (до начала полёта)."""
@@ -1480,7 +1480,7 @@ async def rocket_bet(
 async def rocket_cashout(
     request: Request,
     req: RocketCashoutRequest,
-    user: User = Depends(get_user_with_access),
+    user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Забрать выигрыш по текущему множителю (во время полёта)."""

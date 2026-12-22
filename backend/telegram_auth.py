@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
 from urllib.parse import parse_qs, parse_qsl
 
@@ -195,6 +196,87 @@ async def get_user_with_access(
             status_code=403,
             detail="Доступ к боту ограничен. Обратитесь к администратору для получения доступа."
         )
+
+    await session.commit()
+    return user
+
+
+async def get_user(
+    request: Request,
+    telegram_id: int | None = None,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+) -> User:
+    """Проверяет подпись Telegram и возвращает/создаёт пользователя.
+
+    НЕ проверяет has_access — бот полностью открыт. Автоматически создаёт
+    пользователя при первом заходе (как /api/register).
+    """
+    if telegram_id is None:
+        telegram_id = request.path_params.get("telegram_id")
+    if telegram_id is None:
+        telegram_id = await _body_value(request, "telegram_id")
+    if not init_data:
+        body_init_data = await _body_value(request, "init_data")
+        if body_init_data:
+            init_data = str(body_init_data)
+    if telegram_id is None:
+        raise HTTPException(status_code=422, detail="Не передан telegram_id")
+    try:
+        telegram_id = int(telegram_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+
+    verified_id = verify_telegram_id(telegram_id, init_data)
+    
+    user = await session.scalar(select(User).where(User.telegram_id == verified_id))
+    if user is None:
+        # Авто-регистрация: создаём пользователя с реф-кодом
+        import secrets
+        from sqlalchemy.exc import IntegrityError
+        clean_username = None  # username передадим через init_data если нужно
+        # Попробуем достать username из init_data
+        if init_data:
+            try:
+                pairs = parse_qsl(init_data, keep_blank_values=True)
+                user_data = json.loads(dict(pairs).get("user", "{}"))
+                clean_username = (user_data.get("username") or "").strip().lstrip("@") or None
+            except Exception:
+                pass
+        for _ in range(10):
+            candidate = secrets.token_urlsafe(8)[:10]
+            exists = await session.scalar(
+                select(User.id).where(User.ref_code == candidate)
+            )
+            if not exists:
+                ref_code = candidate
+                break
+        else:
+            ref_code = None
+        user = User(
+            telegram_id=verified_id,
+            username=clean_username,
+            ref_code=ref_code,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            user = await session.scalar(select(User).where(User.telegram_id == verified_id))
+            if user is None:
+                raise HTTPException(status_code=500, detail="Не удалось создать пользователя")
+    
+    # Обновляем username если он пришёл в init_data и изменился
+    if init_data and user.username is None:
+        try:
+            pairs = parse_qsl(init_data, keep_blank_values=True)
+            user_data = json.loads(dict(pairs).get("user", "{}"))
+            clean_username = (user_data.get("username") or "").strip().lstrip("@") or None
+            if clean_username and clean_username != user.username:
+                user.username = clean_username
+        except Exception:
+            pass
 
     await session.commit()
     return user
