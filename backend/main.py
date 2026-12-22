@@ -627,50 +627,56 @@ async def withdraw_inventory_item(
     if vault_gift is None:
         vault_gift = await gift_vault.reserve_gift(session, user.id, gift_name)
         if vault_gift is None:
-            # Понятная причина отсутствия подарка в банке.
+            # Сток банка мог устареть: обновляем по требованию и пробуем ещё раз.
+            await gift_vault.refresh_stock_if_stale()
+            vault_gift = await gift_vault.reserve_gift(session, user.id, gift_name)
+        if vault_gift is not None:
+            await gift_vault.bind_gift_to_inventory(session, vault_gift, item.id)
+        else:
+            # Понятная причина, почему подарок из банка нельзя отдать сейчас.
             now = datetime.now(timezone.utc)
-            candidates = (
+            available = (
                 await session.scalars(
-                    select(VaultGift).where(
+                    select(VaultGift)
+                    .where(
                         VaultGift.status == gift_vault.VAULT_AVAILABLE,
-                        func.lower(VaultGift.base_name)
-                        == gift_name.strip().casefold(),
                     )
+                    .execution_options(populate_existing=True)
                 )
             ).all()
-            block_reason = None
+            candidates = [
+                cand
+                for cand in available
+                if gift_vault.matches_base_name(cand, gift_name)
+            ]
             for cand in candidates:
                 if not cand.can_be_transferred:
-                    block_reason = (
-                        "Этот подарок нельзя передать: ограничение Telegram."
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Этот подарок нельзя передать: ограничение Telegram.",
                     )
-                    break
                 if cand.next_transfer_date and cand.next_transfer_date > now:
-                    block_reason = (
-                        f"Подарок можно передать после "
-                        f"{cand.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Подарок можно передать после "
+                            f"{cand.next_transfer_date.strftime('%d.%m.%Y %H:%M')}."
+                        ),
                     )
-                    break
                 if int(cand.transfer_star_count or 0) > VAULT_TRANSFER_STAR_LIMIT:
-                    block_reason = (
-                        f"Передача стоит {cand.transfer_star_count} Stars. "
-                        f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}."
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Передача стоит {cand.transfer_star_count} Stars. "
+                            f"Лимит банка: {VAULT_TRANSFER_STAR_LIMIT}."
+                        ),
                     )
-                    break
-            if block_reason:
-                raise HTTPException(status_code=400, detail=block_reason)
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Этот подарок пока нет в банке. "
-                    "Ожидайте пополнения стока — заявка уйдёт автоматически."
-                ),
-            )
-        await gift_vault.bind_gift_to_inventory(session, vault_gift, item.id)
+            # Подарка нет в банке — это не ошибка: заявка встанет в очередь
+            # и уйдёт автоматически, когда банк пополнят (см. gift_vault).
 
     withdrawal = await gift_vault.enqueue(
         session, item, user.id, gift_name,
-        vault_gift_id=vault_gift.id,
+        vault_gift_id=vault_gift.id if vault_gift else None,
     )
     withdrawal_id = withdrawal.id
     status = withdrawal.status

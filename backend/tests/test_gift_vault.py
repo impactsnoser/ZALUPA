@@ -653,9 +653,11 @@ async def test_vault_status_missing_gifts_shortfall(session):
         side_effect=[
             exec_result([]),  # queue stats
             exec_result([]),  # vault gift counts
-            exec_result([("Heart Locket", 2)]),  # pending по названию
+            exec_result([("Heart Locket", 2), ("Durov's Cap", 1)]),  # pending по названию
             exec_result([("Heart Locket", 5), ("Swiss Watch", 3)]),  # у игроков
-            exec_result([("swiss watch", 1)]),  # available в банке (lower)
+            # available в банке: типографский апостроф и номер экземпляра
+            # не должны мешать сопоставлению с заявкой «Durov's Cap».
+            exec_result([("Durov’s Cap", "Durov’s Cap #42", 1)]),
         ]
     )
     with patch("gift_vault.backend", new=AsyncMock(return_value=("userbot", None))), \
@@ -668,4 +670,140 @@ async def test_vault_status_missing_gifts_shortfall(session):
     assert status["missing_gifts"] == [
         {"name": "Heart Locket", "pending": 2, "available": 0, "shortfall": 2, "in_inventories": 5}
     ]
+
+
+# ---------------------------------------------------------------------------
+# Регрессии вывода: названия банка и каталога могут отличаться пунктуацией,
+# номером экземпляра или регистром; обычные (regular) подарки не резервируем.
+
+async def test_reserve_gift_matches_punctuation_and_number(session):
+    vg = VaultGift(
+        owned_gift_id="gift_cap",
+        kind="unique",
+        base_name="Durov’s Cap",
+        title="Durov’s Cap #42",
+        can_be_transferred=True,
+        transfer_star_count=0,
+        next_transfer_date=None,
+        status="available",
+    )
+    result = MagicMock()
+    result.all.return_value = [vg]
+    session.scalars.return_value = result
+
+    reserved = await gift_vault.reserve_gift(
+        session, user_id=1, base_name="Durov's Cap"
+    )
+
+    assert reserved is vg
+    assert vg.status == gift_vault.VAULT_RESERVED
+
+
+async def test_reserve_gift_skips_regular_gifts(session):
+    regular = VaultGift(
+        owned_gift_id="regular_1",
+        kind="regular",
+        base_name="Plush Pepe",
+        title="Plush Pepe",
+        can_be_transferred=True,
+        transfer_star_count=0,
+        next_transfer_date=None,
+        status="available",
+    )
+    result = MagicMock()
+    result.all.return_value = [regular]
+    session.scalars.return_value = result
+
+    reserved = await gift_vault.reserve_gift(
+        session, user_id=1, base_name="Plush Pepe"
+    )
+
+    assert reserved is None
+    assert regular.status == gift_vault.VAULT_AVAILABLE
+
+
+def test_matches_base_name_handles_hyphens_and_dashes():
+    vg = VaultGift(base_name="Jack in the Box", title="Jack in the Box #7")
+    assert gift_vault.matches_base_name(vg, "Jack-in-the-Box") is True
+    assert gift_vault.matches_base_name(vg, "jack in the box #7") is True
+
+
+def test_normalize_userbot_strips_trailing_number_from_base_name():
+    owned = {
+        "kind": "unique",
+        "gift": {"title": "Plush Pepe #77", "base_name": "Plush Pepe #77"},
+        "owned_gift_id": "777",
+        "next_transfer_date": 0,
+        "transfer_star_count": 0,
+        "msg_id": 777,
+        "slug": "plushpepe-77",
+    }
+    norm = gift_vault._normalize_owned_gift(owned)
+    assert norm is not None
+    assert norm["base_name"] == "Plush Pepe"
+    assert norm["title"] == "Plush Pepe #77"
+
+
+async def test_reserve_gift_two_phase_skips_taken_candidates(session):
+    """Фаза 1 подбирает кандидатов без блокировки; фаза 2 (FOR UPDATE
+    SKIP LOCKED) может не увидеть кандидата, занятого параллельным
+    резервом — тогда резервируется следующий, а не «нет в банке»."""
+    first = VaultGift(
+        owned_gift_id="gift_1",
+        kind="unique",
+        base_name="Plush Pepe",
+        can_be_transferred=True,
+        transfer_star_count=0,
+        next_transfer_date=None,
+        status="available",
+    )
+    second = VaultGift(
+        owned_gift_id="gift_2",
+        kind="unique",
+        base_name="Plush Pepe",
+        can_be_transferred=True,
+        transfer_star_count=0,
+        next_transfer_date=None,
+        status="available",
+    )
+    first.id, second.id = 1, 2
+
+    phase1 = MagicMock()
+    phase1.all.return_value = [first, second]
+    # Параллельная транзакция уже держит gift_1 — SKIP LOCKED его не отдаст.
+    phase2 = MagicMock()
+    phase2.all.return_value = [second]
+    session.scalars.side_effect = [phase1, phase2]
+
+    reserved = await gift_vault.reserve_gift(
+        session, user_id=1, base_name="Plush Pepe"
+    )
+
+    assert reserved is second
+    assert second.status == gift_vault.VAULT_RESERVED
+    assert first.status == gift_vault.VAULT_AVAILABLE
+
+
+async def test_refresh_stock_if_stale_is_throttled(monkeypatch):
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(gift_vault, "vault_configured", lambda: True)
+    monkeypatch.setattr(gift_vault, "SessionLocal", FakeSession)
+    monkeypatch.setattr(gift_vault, "_last_sync", 0.0)
+    sync = AsyncMock(return_value={"synced": 1, "error": ""})
+    monkeypatch.setattr(gift_vault, "sync_vault_stock", sync)
+
+    first = await gift_vault.refresh_stock_if_stale(max_age_seconds=60)
+    assert first == {"synced": 1, "error": ""}
+    assert sync.await_count == 1
+
+    # Повторный вызов сразу после синка не дёргает Telegram/БД.
+    second = await gift_vault.refresh_stock_if_stale(max_age_seconds=60)
+    assert second is None
+    assert sync.await_count == 1
 

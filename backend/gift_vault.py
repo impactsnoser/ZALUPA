@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -147,6 +148,29 @@ def _slug(text: str) -> str:
     return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
 
 
+_TRAILING_NUMBER_RE = re.compile(r"\s*#\s*\d+\s*$")
+
+
+def _base_title(text: str) -> str:
+    """Убирает номер экземпляра из названия: «Plush Pepe #42» -> «Plush Pepe»."""
+    return _TRAILING_NUMBER_RE.sub("", (text or "").strip()).strip()
+
+
+def _name_keys(text: str | None) -> set[str]:
+    """Варианты написания названия для сопоставления банка с каталогом."""
+    raw = (text or "").strip().casefold()
+    base = _base_title(raw)
+    keys: set[str] = set()
+    for value in (raw, base):
+        if not value:
+            continue
+        keys.add(value)
+        slug = _slug(value)
+        if slug:
+            keys.add(slug)
+    return keys
+
+
 def _ts_to_datetime(ts) -> datetime | None:
     """Unix timestamp (int/str) -> aware datetime или None."""
     if ts is None:
@@ -173,8 +197,8 @@ def _normalize_owned_gift(owned: dict) -> dict | None:
     if owned.get("kind") and isinstance(owned.get("gift"), dict):
         kind = owned.get("kind")
         gift_info = owned.get("gift") or {}
-        base_name = gift_info.get("base_name") or gift_info.get("title")
-        title = gift_info.get("title") or base_name
+        title = gift_info.get("title") or gift_info.get("base_name") or ""
+        base_name = _base_title(gift_info.get("base_name") or title)
         owned_gift_id = str(owned.get("owned_gift_id") or "")
         if not owned_gift_id:
             return None
@@ -206,15 +230,15 @@ def _normalize_owned_gift(owned: dict) -> dict | None:
 
     if gift_type == "unique":
         # UniqueGift
-        base_name = gift_info.get("base_name")
-        title = gift_info.get("name") or base_name
+        title = gift_info.get("name") or gift_info.get("base_name") or ""
+        base_name = _base_title(gift_info.get("base_name") or title)
         model = gift_info.get("model")
         symbol = gift_info.get("symbol")
         backdrop = gift_info.get("backdrop")
         number = gift_info.get("number")
     elif gift_type == "regular":
-        base_name = gift_info.get("title")
-        title = base_name
+        title = gift_info.get("title") or ""
+        base_name = _base_title(title)
         model = symbol = backdrop = number = None
     else:
         return None
@@ -244,18 +268,46 @@ def _normalize_owned_gift(owned: dict) -> dict | None:
 
 
 def _matches_base_name(vault_gift: VaultGift, wanted_lc: str) -> bool:
-    """Проверяет, подходит ли VaultGift по базовому названию."""
-    vg_base = (vault_gift.base_name or "").casefold()
-    if vg_base == wanted_lc:
-        return True
-    if vg_base and _slug(vg_base) == _slug(wanted_lc):
-        return True
-    if vault_gift.title and (vault_gift.title or "").strip().casefold() == wanted_lc:
-        return True
-    return False
+    """Проверяет, подходит ли VaultGift по базовому названию.
+
+    Сравнивает с учётом регистра, пробелов, пунктуации (апострофы/дефисы),
+    номеров экземпляров вида «#42» и альтернативного title подарка.
+    """
+    wanted_keys = _name_keys(wanted_lc)
+    if not wanted_keys:
+        return False
+    gift_keys = _name_keys(vault_gift.base_name) | _name_keys(vault_gift.title)
+    return bool(wanted_keys & gift_keys)
+
+
+def matches_base_name(vault_gift: VaultGift, name: str | None) -> bool:
+    """Публичная проверка соответствия подарка банка названию из каталога."""
+    return _matches_base_name(vault_gift, (name or "").casefold())
 
 
 # ---------------------------------------------------------------- сток банка
+
+async def refresh_stock_if_stale(max_age_seconds: int = 10) -> dict | None:
+    """Обновить сток банка по требованию (например, при нажатии «Получить»).
+
+    Не чаще раза в ``max_age_seconds``, чтобы повторные клики не дёргали
+    Telegram. Работает в отдельной сессии: вызывающий запрос может держать
+    свою транзакцию и блокировки строк.
+    """
+    global _last_sync
+    if not vault_configured():
+        return None
+    if time.monotonic() - _last_sync < max_age_seconds:
+        return None
+    try:
+        async with SessionLocal() as session:
+            return await sync_vault_stock(session)
+    except Exception as exc:  # noqa: BLE001 — вывод не должен падать из-за синка
+        log.warning("vault: on-demand sync failed: %s", exc)
+        return {"synced": 0, "error": str(exc)}
+    finally:
+        _last_sync = time.monotonic()
+
 
 async def _fetch_business_stock(connection, limit: int = STOCK_PAGE_SIZE) -> list[dict]:
     """Все подарки банка через Business API с пагинацией по next_offset."""
@@ -370,21 +422,41 @@ async def reserve_gift(
         return None
     wanted_lc = wanted.casefold()
 
-    now = datetime.now(timezone.utc)
-
+    # Фаза 1: подбор кандидатов БЕЗ блокировки. SQL-точное сравнение имён
+    # бесполезно (пунктуация «Durov’s»/«Durov's», номера «#42» и прочее
+    # не совпадают с каталогом), поэтому фильтруем в Python.
     rows = await session.scalars(
+        select(VaultGift)
+        .where(VaultGift.status == VAULT_AVAILABLE)
+        .execution_options(populate_existing=True)
+    )
+    candidate_ids = [
+        vg.id
+        for vg in rows.all()
+        if vg.kind == "unique" and _matches_base_name(vg, wanted_lc)
+    ]
+    if not candidate_ids:
+        return None
+
+    # Фаза 2: блокируем ТОЛЬКО кандидатов. Параллельный резерв (воркер или
+    # другой игрок) не увидит занятые строки, а не весь банк целиком.
+    now = datetime.now(timezone.utc)
+    locked_rows = await session.scalars(
         _row_lock(
             select(VaultGift)
             .where(
+                VaultGift.id.in_(candidate_ids),
                 VaultGift.status == VAULT_AVAILABLE,
-                func.lower(VaultGift.base_name) == wanted_lc,
             )
-            .order_by(VaultGift.created_at.asc()),
+            .order_by(VaultGift.created_at.asc())
+            .execution_options(populate_existing=True),
             skip_locked=True,
         )
     )
 
-    for vg in rows.all():
+    for vg in locked_rows.all():
+        if vg.kind != "unique":
+            continue
         if not _matches_base_name(vg, wanted_lc):
             continue
         if not vg.can_be_transferred:
@@ -718,6 +790,7 @@ async def _deliver(
             await session.flush()
             return WITHDRAWAL_QUEUED
         withdrawal.vault_gift_id = vault_gift.id
+        await bind_gift_to_inventory(session, vault_gift, withdrawal.inventory_id)
 
     owned_gift_id = vault_gift.owned_gift_id
     now = datetime.now(timezone.utc)
@@ -1263,17 +1336,31 @@ async def vault_status(session: AsyncSession) -> dict:
     ).all()
     avail_rows = (
         await session.execute(
-            select(func.lower(VaultGift.base_name), func.count(VaultGift.id))
-            .where(VaultGift.status == VAULT_AVAILABLE)
-            .group_by(func.lower(VaultGift.base_name))
+            select(VaultGift.base_name, VaultGift.title, func.count(VaultGift.id))
+            .where(
+                VaultGift.status == VAULT_AVAILABLE,
+                VaultGift.kind == "unique",
+            )
+            .group_by(VaultGift.base_name, VaultGift.title)
         )
     ).all()
-    held_by_lc = {(name or "").casefold(): int(count) for name, count in held_rows}
-    avail_by_lc = {(name or ""): int(count) for name, count in avail_rows if name}
+    # Названия банка и каталога пишутся по-разному (пунктуация, «#42»),
+    # поэтому считаем по всем вариантам написания, как в reserve_gift.
+    held_by_key: dict[str, int] = {}
+    for name, count in held_rows:
+        for key in _name_keys(name):
+            held_by_key[key] = held_by_key.get(key, 0) + int(count)
+    avail_by_key: dict[str, int] = {}
+    for base, title, count in avail_rows:
+        for key in _name_keys(base) | _name_keys(title):
+            avail_by_key[key] = avail_by_key.get(key, 0) + int(count)
+
+    def _count_by_keys(counter: dict[str, int], name: str | None) -> int:
+        return max((counter.get(key, 0) for key in _name_keys(name)), default=0)
+
     missing_gifts = []
     for gift_name, pending_count in pending_rows:
-        key = (gift_name or "").casefold()
-        available = avail_by_lc.get(key, 0)
+        available = _count_by_keys(avail_by_key, gift_name)
         shortfall = int(pending_count) - available
         if shortfall > 0:
             missing_gifts.append(
@@ -1282,7 +1369,7 @@ async def vault_status(session: AsyncSession) -> dict:
                     "pending": int(pending_count),
                     "available": available,
                     "shortfall": shortfall,
-                    "in_inventories": held_by_lc.get(key, 0),
+                    "in_inventories": _count_by_keys(held_by_key, gift_name),
                 }
             )
     missing_gifts.sort(key=lambda item: (-item["shortfall"], item["name"] or ""))
