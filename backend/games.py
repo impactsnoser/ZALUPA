@@ -86,7 +86,7 @@ async def public_game_settings(session: AsyncSession = Depends(get_session)):
     }
 MINES_CELLS = 25
 MINES_RTP = 0.95
-ROCKET_RTP = 0.65  # ниже — ракета чаще падает на малых множителях
+ROCKET_RTP = 0.97  # базовый RTP ракетки; с global_return_factor=0.8 → 0.776, медиана краша ~1.55x
 ROCKET_GROWTH = 0.044445
 ROCKET_MAX_MULTIPLIER = 100.0
 
