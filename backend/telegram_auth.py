@@ -232,10 +232,7 @@ async def get_user(
     user = await session.scalar(select(User).where(User.telegram_id == verified_id))
     if user is None:
         # Авто-регистрация: создаём пользователя с реф-кодом
-        import secrets
-        from sqlalchemy.exc import IntegrityError
-        clean_username = None  # username передадим через init_data если нужно
-        # Попробуем достать username из init_data
+        clean_username = None
         if init_data:
             try:
                 pairs = parse_qsl(init_data, keep_blank_values=True)
@@ -268,7 +265,7 @@ async def get_user(
                 raise HTTPException(status_code=500, detail="Не удалось создать пользователя")
     
     # Обновляем username если он пришёл в init_data и изменился
-    if init_data and user.username is None:
+    if init_data:
         try:
             pairs = parse_qsl(init_data, keep_blank_values=True)
             user_data = json.loads(dict(pairs).get("user", "{}"))
