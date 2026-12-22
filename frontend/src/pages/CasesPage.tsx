@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type LiveWin } from "../api";
-import { CASES } from "../data/cases";
+import { CASES, type CaseDef } from "../data/cases";
 import { fmt, rarityOf } from "../lib/format";
 import { PALETTES } from "../ui/GiftBox";
 import { Ton } from "../ui/Icons";
@@ -84,6 +84,39 @@ function LiveTicker() {
 }
 
 export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void }) {
+  const freeCases = CASES.filter((c) => c.free);
+  const paidCases = CASES.filter((c) => !c.free);
+
+  const renderCase = (c: CaseDef) => {
+    const pal = PALETTES[c.box] ?? PALETTES.ice;
+    const featured = [...c.prizes]
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 3);
+    return (
+      <button
+        key={c.id}
+        className="case-card"
+        style={{ "--glow": pal.glow } as CSSProperties}
+        onClick={() => onOpen(c.id)}
+        aria-label={`${c.title}, цена ${fmt(c.price)} TON`}
+      >
+        <span className="case-name">{c.title}</span>
+        <span className="case-highlights" aria-hidden="true">
+          {featured.map((prize, index) => (
+            <span className={`case-highlight case-highlight-${index + 1}`} key={prize.id}>
+              <img src={`/prizes/${prize.image}`} alt="" loading="lazy" draggable={false} />
+            </span>
+          ))}
+        </span>
+        <span className="case-meta">
+          <span className="price-tag">
+            {c.free ? "Бесплатно" : <><Ton size={15} />{fmt(c.price)}</>}
+          </span>
+        </span>
+      </button>
+    );
+  };
+
   return (
     <section className="page">
       <LiveTicker />
@@ -91,36 +124,16 @@ export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void
         <h1 className="page-title">Кейсы</h1>
         <OnlineBadge />
       </div>
+      {freeCases.length > 0 && (
+        <div className="case-free-frame">
+          <span className="case-free-label">Бесплатные</span>
+          <div className="case-grid case-free-grid">
+            {freeCases.map(renderCase)}
+          </div>
+        </div>
+      )}
       <div className="case-grid">
-        {CASES.map((c) => {
-          const pal = PALETTES[c.box] ?? PALETTES.ice;
-          const featured = [...c.prizes]
-            .sort((a, b) => b.value - a.value)
-            .slice(0, 3);
-          return (
-            <button
-              key={c.id}
-              className="case-card"
-              style={{ "--glow": pal.glow } as CSSProperties}
-              onClick={() => onOpen(c.id)}
-              aria-label={`${c.title}, цена ${fmt(c.price)} TON`}
-            >
-              <span className="case-name">{c.title}</span>
-              <span className="case-highlights" aria-hidden="true">
-                {featured.map((prize, index) => (
-                  <span className={`case-highlight case-highlight-${index + 1}`} key={prize.id}>
-                    <img src={`/prizes/${prize.image}`} alt="" loading="lazy" draggable={false} />
-                  </span>
-                ))}
-              </span>
-              <span className="case-meta">
-                <span className="price-tag">
-                  {c.free ? "Бесплатно" : <><Ton size={15} />{fmt(c.price)}</>}
-                </span>
-              </span>
-            </button>
-          );
-        })}
+        {paidCases.map(renderCase)}
       </div>
       <p className="fine">
         Лента показывает реальные выигрыши игроков: ник из Telegram, приз и его стоимость.
