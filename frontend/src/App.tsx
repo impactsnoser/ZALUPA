@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, Suspense, lazy } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, lazy } from "react";
 import { api, type FavoriteCase, type SellResult, type Wallet, type BestDrop } from "./api";
 import { CASES, getCase, type CaseDef } from "./data/cases";
 import { fmt } from "./lib/format";
