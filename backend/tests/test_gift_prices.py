@@ -171,6 +171,51 @@ async def test_sync_prices_updates_gifts_and_status(monkeypatch):
     assert status["last_result"]["updated"] == 1
 
 
+def test_apply_floors_to_cases_replaces_catalog_values_only():
+    cases = [
+        {
+            "id": "demo",
+            "price": 1,
+            "prizes": [
+                {"id": "nothing", "name": "Ничего", "value": 0, "weight": 9000, "kind": "nothing"},
+                {"id": "bear", "name": "Мишка", "value": 0.15, "weight": 500},
+                {"id": "plush", "name": "Plush Pepe", "value": 100, "weight": 500},
+            ],
+        }
+    ]
+    live = gift_prices.apply_floors_to_cases(
+        cases, {"plushpepe": 123.45}
+    )
+
+    # Исходный список не мутирован, веса и состав сохранены.
+    assert cases[0]["prizes"][2]["value"] == 100
+    assert [p["weight"] for p in live[0]["prizes"]] == [9000, 500, 500]
+    assert live[0]["prizes"][0]["value"] == 0
+    assert live[0]["prizes"][1]["value"] == 0.15
+    assert live[0]["prizes"][2]["value"] == pytest.approx(123.45)
+
+
+def test_apply_floors_to_pool_updates_by_name_and_sorts():
+    pool = [
+        {"id": "a", "name": "Cheap Gift", "ton": 1.0},
+        {"id": "b", "name": "Plush Pepe", "ton": 100.0},
+    ]
+    live = gift_prices.apply_floors_to_pool(pool, {"plushpepe": 0.5, "cheapgift": 0.25})
+
+    assert [(gift["id"], gift["ton"]) for gift in live] == [
+        ("a", 0.25),
+        ("b", 0.5),
+    ]
+    assert pool[1]["ton"] == 100.0
+
+
+def test_lookup_price_stars_matches_normalized_name_with_fallback():
+    price_map = {"plushpepe": 12345}
+    assert gift_prices.lookup_price_stars(price_map, "Plush  Pepe", 1) == 12345
+    assert gift_prices.lookup_price_stars(price_map, "Мишка", 15) == 15
+    assert gift_prices.lookup_price_stars(price_map, None, 0) == 0
+
+
 async def test_sync_prices_keeps_db_on_api_error(monkeypatch):
     monkeypatch.setattr(gift_prices, "GIFT_ASSET_API_KEY", "secret-key")
     monkeypatch.setattr(gift_prices, "_last_sync_at", None)

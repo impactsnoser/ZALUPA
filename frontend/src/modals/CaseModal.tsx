@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { SellResult } from "../api";
-import { chanceOf, getCase, paybackChance, rtpOf, type Prize } from "../data/cases";
+import { chanceOf, paybackChance, rtpOf, type CaseDef, type Prize } from "../data/cases";
 import { fmt, fmtChance, rarityOf } from "../lib/format";
 import { tg } from "../telegram";
 import { Ton } from "../ui/Icons";
@@ -97,7 +97,7 @@ function displayedPrizeChance(prize: Prize, prizes: Prize[], returnFactor: numbe
 }
 
 export default function CaseModal({
-  caseId,
+  caseDef: def,
   telegramId,
   balance,
   starsPerTon,
@@ -106,7 +106,7 @@ export default function CaseModal({
   onDeposit,
   onCredited,
 }: {
-  caseId: string;
+  caseDef: CaseDef;
   telegramId: number;
   balance: number;
   starsPerTon: number;
@@ -115,7 +115,6 @@ export default function CaseModal({
   onDeposit: () => void;
   onCredited: () => void;
 }) {
-  const def = getCase(caseId)!;
   const tonRate = starsPerTon > 0 ? starsPerTon : 100;
   const sorted = useMemo(() => [...def.prizes].sort((a, b) => b.value - a.value), [def]);
   const viewport = useRef<HTMLDivElement>(null);
@@ -193,6 +192,16 @@ export default function CaseModal({
   useLayoutEffect(() => {
     setX(centerOffset(ACTIVE_AT));
   }, []);
+
+  // Живые цены из /api/cases приходят после открытия: обновляем ленту,
+  // если она ещё не крутится.
+  useEffect(() => {
+    if (phase !== "spinning") {
+      setReel(idleReel);
+      setX(centerOffset(ACTIVE_AT));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idleReel]);
 
   // Esc закрывает экран, если рулетка не крутится.
   useEffect(() => {

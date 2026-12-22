@@ -50,7 +50,7 @@ def configured() -> bool:
     return bool(GIFT_ASSET_API_KEY)
 
 
-def _normalize_name(name: str) -> str:
+def normalize_name(name: str) -> str:
     """Ключ для сопоставления названий коллекций без регистра и пунктуации.
 
     Например, ``Durov's Cap`` и ``Durov’s Cap`` из разных источников
@@ -60,6 +60,10 @@ def _normalize_name(name: str) -> str:
     for quote in ("’", "‘", "ʼ", "`"):
         text = text.replace(quote, "'")
     return re.sub(r"[^0-9a-zа-яё]+", "", text.casefold())
+
+
+# Совместимость с внутренними вызовами/тестами.
+_normalize_name = normalize_name
 
 
 def extract_collection_floors(payload: object) -> dict[str, float]:
@@ -90,9 +94,76 @@ def extract_collection_floors(payload: object) -> dict[str, float]:
                 continue
             if math.isfinite(price) and price > 0:
                 prices.append(price)
-        key = _normalize_name(name)
+        key = normalize_name(name)
         if key and prices:
             result[key] = min(prices)
+    return result
+
+
+async def load_price_map(session: AsyncSession) -> dict[str, int]:
+    """Текущие цены каталога из БД: нормализованное название -> звёзды."""
+    price_map: dict[str, int] = {}
+    for gift in (await session.scalars(select(Gift))).all():
+        key = normalize_name(gift.name)
+        stars = int(gift.price_stars or 0)
+        if key and stars > 0:
+            price_map[key] = stars
+    return price_map
+
+
+async def load_ton_floors(session: AsyncSession) -> dict[str, float]:
+    """Текущие цены каталога из БД в TON: нормализованное название -> TON."""
+    return {
+        key: stars / STARS_PER_TON
+        for key, stars in (await load_price_map(session)).items()
+    }
+
+
+def lookup_price_stars(
+    price_map: dict[str, int], name: str | None, fallback: int = 0
+) -> int:
+    """???? ??????? ?? ???????? ?? ????? ????????, ????? fallback."""
+    if not name:
+        return fallback
+    return price_map.get(normalize_name(name), fallback)
+
+
+def apply_floors_to_pool(
+    pool: list[dict], floors: dict[str, float]
+) -> list[dict]:
+    """????? ???? ?????? ? ?????? floor-?????? ???????? ?? ????????."""
+    result: list[dict] = []
+    for gift in pool:
+        item = dict(gift)
+        ton = floors.get(normalize_name(gift.get("name", "")))
+        if ton is not None and ton > 0:
+            item["ton"] = float(ton)
+        result.append(item)
+    return sorted(result, key=lambda gift: (gift["ton"], gift["id"]))
+
+
+def apply_floors_to_cases(
+    cases: list[dict], floors: dict[str, float]
+) -> list[dict]:
+    """Копии кейсов, где цены подарков из каталога заменены живыми floor.
+
+    Классические призы (0.01 TON, «Ничего» и т.п.), которых нет в каталоге
+    Gift Asset, остаются со своей фиксированной ценой. Веса и состав кейсов
+    не меняются.
+    """
+    result: list[dict] = []
+    for case in cases:
+        copy = dict(case)
+        prizes: list[dict] = []
+        for prize in case["prizes"]:
+            item = dict(prize)
+            if item.get("kind") != "nothing":
+                ton = floors.get(normalize_name(item.get("name", "")))
+                if ton is not None and ton > 0:
+                    item["value"] = float(ton)
+            prizes.append(item)
+        copy["prizes"] = prizes
+        result.append(copy)
     return result
 
 
@@ -139,7 +210,7 @@ async def apply_collection_floors(
     updated = 0
     unmatched = 0
     for gift in gifts:
-        ton_price = floors.get(_normalize_name(gift.name))
+        ton_price = floors.get(normalize_name(gift.name))
         if ton_price is None:
             unmatched += 1
             continue

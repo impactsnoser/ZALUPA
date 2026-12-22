@@ -26,6 +26,7 @@ from config import (
     MAX_LUCK, SELL_COEF, STARS_PER_TON, VAULT_RESERVE_REQUIRED,
     REQUIRED_SUBSCRIPTION_CHANNELS,
 )
+import gift_prices
 import live_feed
 import telegram_bot
 from craft_data import (
@@ -107,6 +108,21 @@ def _case(case_id: str) -> dict:
     raise HTTPException(status_code=404, detail="Кейс не найден")
 
 
+async def _live_cases(session: AsyncSession) -> list[dict]:
+    """Кейсы с ценами подарков из актуального каталога Gift Asset."""
+    floors = await gift_prices.load_ton_floors(session)
+    return gift_prices.apply_floors_to_cases(CASES, floors)
+
+
+async def _with_live_prices(session: AsyncSession, case: dict) -> dict:
+    floors = await gift_prices.load_ton_floors(session)
+    return gift_prices.apply_floors_to_cases([case], floors)[0]
+
+
+async def _live_case(session: AsyncSession, case_id: str) -> dict:
+    return await _with_live_prices(session, _case(case_id))
+
+
 def _ton_to_stars(value: float) -> int:
     return max(1, int(round(value * STARS_PER_TON)))
 
@@ -184,9 +200,9 @@ def _draw_prize(case: dict, luck: float = 1.0, return_factor: float = 1.0) -> di
 
 
 @router.get("/cases")
-async def list_cases():
-    """Публичный каталог. Цены и призы всё равно проверяются на сервере."""
-    return CASES
+async def list_cases(session: AsyncSession = Depends(get_session)):
+    """Публичный каталог с живыми ценами подарков из каталога."""
+    return await _live_cases(session)
 
 
 @router.get("/free-case-status")
@@ -235,7 +251,7 @@ async def open_case(
     user: User = Depends(get_user_with_access),
     session: AsyncSession = Depends(get_session),
 ):
-    case = _case(req.case_id)
+    case = await _live_case(session, req.case_id)
     is_free = bool(case.get("free") or case["price"] <= 0)
     bet_stars = 0 if is_free else _ton_to_stars(case["price"])
 
@@ -397,6 +413,9 @@ async def open_cases_many(
     if user.balance_stars < total_bet_stars:
         raise HTTPException(status_code=400, detail="Недостаточно средств")
 
+    # Цены призов — актуальные floor из каталога (веса не меняются).
+    case = await _with_live_prices(session, case)
+
     case_luck = await _case_luck(session, case["id"])
     user_luck = max(1.0, min(MAX_LUCK, float(user.luck_multiplier or 1.0)))
     luck = min(MAX_LUCK, case_luck * user_luck)
@@ -508,18 +527,24 @@ async def _battle_view(session: AsyncSession, battle: CaseBattle, viewer_id: int
     viewer_user_id = viewer.id if viewer else None
     mine_is_creator = viewer_user_id == battle.creator_id
     other_player = opponent if mine_is_creator else owner
-    case = _case(battle.case_id)
+    case = await _live_case(session, battle.case_id)
     result = None
     if battle.status == "completed":
         creator_item = await session.get(InventoryItem, battle.creator_inventory_id)
         opponent_item = await session.get(InventoryItem, battle.opponent_inventory_id)
+        price_map = await gift_prices.load_price_map(session)
 
         def prize_view(item: InventoryItem | None) -> dict | None:
             if item is None:
                 return None
+            name = item.prize_name or "Подарок"
+            value = price_map.get(
+                gift_prices.normalize_name(item.prize_name or ""),
+                item.prize_value_stars or 0,
+            )
             return {
-                "name": item.prize_name or "Подарок",
-                "value_stars": item.prize_value_stars or 0,
+                "name": name,
+                "value_stars": value,
                 "image_url": item.prize_image_url,
             }
 
@@ -560,9 +585,13 @@ class BattleJoinRequest(BaseModel):
 
 
 @router.get("/battles/cases")
-async def battle_cases():
+async def battle_cases(session: AsyncSession = Depends(get_session)):
     # Бесплатный ежедневный кейс не участвует в битвах (там обязательна ставка).
-    return [_battle_card(case) for case in CASES if not (case.get("free") or case["price"] <= 0)]
+    return [
+        _battle_card(case)
+        for case in await _live_cases(session)
+        if not (case.get("free") or case["price"] <= 0)
+    ]
 
 
 @router.get("/battles/lobby")
@@ -579,12 +608,14 @@ async def battle_lobby(
         ).order_by(CaseBattle.created_at.desc()).limit(30)
     )).all()
     result = []
+    live_cases = {case["id"]: case for case in await _live_cases(session)}
     for room in rooms:
         owner = await session.get(User, room.creator_id)
+        case = live_cases.get(room.case_id) or _case(room.case_id)
         result.append({
             "battle_id": room.id,
             "username": owner.username if owner and owner.username else "Игрок",
-            "case": _battle_card(_case(room.case_id)),
+            "case": _battle_card(case),
             "bet_stars": room.bet_stars,
             "bet_ton": stars_to_ton(room.bet_stars),
             "expires_at": room.expires_at,
@@ -688,7 +719,7 @@ async def join_battle(
             _add_transaction(session, user, amount=-battle.bet_stars, kind="case_battle_bet", label=f"Битва кейсов «{_case(battle.case_id)['title']}»")
             _award_snowflake(user)
 
-            case = _case(battle.case_id)
+            case = await _live_case(session, battle.case_id)
             case_luck = await _case_luck(session, case["id"])
             creator_luck = min(MAX_LUCK, case_luck * max(1.0, min(MAX_LUCK, float(owner.luck_multiplier or 1.0))))
             opponent_luck = min(MAX_LUCK, case_luck * max(1.0, min(MAX_LUCK, float(user.luck_multiplier or 1.0))))

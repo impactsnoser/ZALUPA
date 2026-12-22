@@ -9,7 +9,7 @@
  *   2. VITE_API_URL из окружения сборки;
  *   3. localhost — только для локальной разработки.
  */
-import type { Prize } from "./data/cases";
+import type { CaseDef, Prize } from "./data/cases";
 import { tg } from "./telegram";
 
 const DEFAULT_API_URL = "http://localhost:8000";
@@ -644,6 +644,7 @@ export const api = {
   cancelBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/cancel`, { method: "POST", body: JSON.stringify({ telegram_id: telegramId }) }),
   rematchBattle: (telegramId: number, battleId: string) => request<BattleRoom>(`/api/battles/${encodeURIComponent(battleId)}/rematch?telegram_id=${telegramId}`, { method: "POST" }),
   getGifts: () => request<Gift[]>("/api/gifts"),
+  getCases: () => request<CaseDef[]>("/api/cases"),
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
   referralStats: (telegramId: number) =>
     request<ReferralStats>(`/api/referrals/${telegramId}`),

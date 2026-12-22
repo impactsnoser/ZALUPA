@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, Suspense, lazy } from "react";
 import { api, type FavoriteCase, type SellResult, type Wallet, type BestDrop } from "./api";
+import { CASES, getCase, type CaseDef } from "./data/cases";
 import { fmt } from "./lib/format";
 import { getTelegramId, tg } from "./telegram";
 import { Glyph, NavIcon, Ton } from "./ui/Icons";
@@ -82,6 +83,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [depositOpen, setDepositOpen] = useState(false);
   const [caseId, setCaseId] = useState<string | null>(null);
+  const [cases, setCases] = useState<CaseDef[]>(CASES);
   const [game, setGame] = useState<string | null>(pendingBattleId ? "Битва кейсов" : null);
   const [info, setInfo] = useState<string | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
@@ -186,6 +188,17 @@ export default function App() {
     void refreshWallet();
   }, [refreshWallet]);
 
+  // Живые цены призов кейсов из Gift Asset (фолбэк — статический каталог).
+  useEffect(() => {
+    let alive = true;
+    api.getCases()
+      .then((list) => {
+        if (alive && Array.isArray(list) && list.length > 0) setCases(list);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
   useEffect(() => {
     void api.getGameSettings()
       .then((settings) => setGlobalReturnFactor(settings.global_return_factor))
@@ -263,7 +276,7 @@ export default function App() {
       </header>
 
       <main>
-        {tab === "cases" && <CasesPage onOpen={setCaseId} />}
+        {tab === "cases" && <CasesPage cases={cases} onOpen={setCaseId} />}
         {tab === "games" && <GamesPage onPlay={setGame} />}
         {tab === "friends" && (
     <FriendsPage link={link} telegramId={getTelegramId()} onCopy={copyLink} onInvite={invite} />
@@ -346,7 +359,7 @@ export default function App() {
       {caseId && (
         <Suspense fallback={null}>
           <CaseModal
-            caseId={caseId}
+            caseDef={cases.find((c) => c.id === caseId) ?? getCase(caseId)!}
             telegramId={getTelegramId()}
             balance={balance}
             starsPerTon={starsPerTon}

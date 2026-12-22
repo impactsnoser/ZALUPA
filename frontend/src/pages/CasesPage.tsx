@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type LiveWin } from "../api";
-import { CASES, type CaseDef } from "../data/cases";
+import type { CaseDef } from "../data/cases";
 import { fmt, rarityOf } from "../lib/format";
 import { PALETTES } from "../ui/GiftBox";
 import { Ton } from "../ui/Icons";
@@ -83,9 +83,9 @@ function LiveTicker() {
   );
 }
 
-export default function CasesPage({ onOpen }: { onOpen: (caseId: string) => void }) {
-  const freeCases = CASES.filter((c) => c.free);
-  const paidCases = CASES.filter((c) => !c.free);
+export default function CasesPage({ onOpen, cases }: { onOpen: (caseId: string) => void; cases: CaseDef[] }) {
+  const freeCases = cases.filter((c) => c.free);
+  const paidCases = cases.filter((c) => !c.free);
 
   const renderCase = (c: CaseDef) => {
     const pal = PALETTES[c.box] ?? PALETTES.ice;

@@ -29,7 +29,7 @@ from craft_data import (
     CRAFT_MULTIPLIERS,
     CRAFT_WEIGHT_TOTAL,
 )
-from craft_pool import craft_outcomes, pick_craft_outcome
+from craft_pool import CRAFT_POOL, craft_outcomes, pick_craft_outcome
 from game_settings import get_global_return_factor
 from deploy_services import router as deploy_router
 from database import (
@@ -198,7 +198,27 @@ def _gift_dict(gift: Gift) -> dict:
     }
 
 
-def _inventory_dict(item: InventoryItem, nft_names: set[str] | None = None) -> dict:
+def _inventory_value_stars(
+    item: InventoryItem, price_map: dict[str, int] | None = None
+) -> int:
+    """Актуальная стоимость предмета инвентаря в звёздах.
+
+    Подарки каталога уже хранят живую цену Gift Asset в Gift.price_stars.
+    Кейсовые призы без gift_id сопоставляются с каталогом по названию,
+    чтобы в интерфейсе и при продаже/апгрейде/крафте была одна цена.
+    """
+    if item.gift is not None:
+        return int(item.gift.price_stars or 0)
+    return gift_prices.lookup_price_stars(
+        price_map or {}, item.prize_name, int(item.prize_value_stars or 0)
+    )
+
+
+def _inventory_dict(
+    item: InventoryItem,
+    nft_names: set[str] | None = None,
+    price_map: dict[str, int] | None = None,
+) -> dict:
     if item.gift is not None:
         return {
             "inventory_id": item.id,
@@ -214,7 +234,7 @@ def _inventory_dict(item: InventoryItem, nft_names: set[str] | None = None) -> d
         "inventory_id": item.id,
         "gift_id": None,
         "name": item.prize_name or "Приз",
-        "price_stars": item.prize_value_stars or 0,
+        "price_stars": _inventory_value_stars(item, price_map),
         "image_url": item.prize_image_url,
         "is_nft": bool(
             item.prize_name
@@ -278,6 +298,7 @@ async def get_user(
         await session.refresh(item, attribute_names=["gift"])
 
     nft_names = await _nft_gift_names(session)
+    price_map = await gift_prices.load_price_map(session)
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -290,7 +311,7 @@ async def get_user(
         "ref_link": f"https://t.me/PresentKleinbot?start={user.ref_code}" if user.ref_code else None,
         "referred_by": user.referred_by,
         "inventory": [
-            _inventory_dict(item, nft_names)
+            _inventory_dict(item, nft_names, price_map)
             for item in sorted(user.inventory, key=lambda item: item.id)
         ],
     }
@@ -395,7 +416,8 @@ async def get_inventory(
         )
     ).all()
     nft_names = await _nft_gift_names(session)
-    return {"items": [_inventory_dict(item, nft_names) for item in items]}
+    price_map = await gift_prices.load_price_map(session)
+    return {"items": [_inventory_dict(item, nft_names, price_map) for item in items]}
 
 
 @app.post("/api/inventory/sell-item")
@@ -428,11 +450,8 @@ async def sell_inventory_item(
             detail="Этот подарок уже стоит в очереди на вывод и не может быть продан",
         )
 
-    value = 0
-    if item.gift is not None:
-        value = item.gift.price_stars
-    elif item.prize_value_stars is not None:
-        value = item.prize_value_stars
+    price_map = await gift_prices.load_price_map(session)
+    value = _inventory_value_stars(item, price_map)
 
     sell_stars = max(1, int(round(value * SELL_COEF)))
     item_name = item.prize_name or (item.gift.name if item.gift else "Предмет")
@@ -492,9 +511,10 @@ async def sell_all_inventory(
             detail="Все подарки уже стоят в очереди на вывод и не могут быть проданы",
         )
 
+    price_map = await gift_prices.load_price_map(session)
     sold_stars = 0
     for item in sellable:
-        value = item.gift.price_stars if item.gift is not None else (item.prize_value_stars or 0)
+        value = _inventory_value_stars(item, price_map)
         sold_stars += max(1, int(round(value * SELL_COEF)))
 
     await session.execute(
@@ -868,19 +888,22 @@ async def upgrade(
 
         source_gifts: list[Gift] = []
         from_price = bet_stars
+        catalog_by_name = {
+            gift_prices.normalize_name(gift.name): gift
+            for gift in (await session.scalars(select(Gift))).all()
+        }
         for item in items:
             # Кейсовые предметы хранятся как prize_* без gift_id. Если предмет
-            # есть в каталоге, связываем его по имени.
+            # есть в каталоге, связываем его по имени и берём живую цену.
             source_gift = item.gift
             if source_gift is None and item.prize_name:
-                source_gift = await session.scalar(
-                    select(Gift).where(Gift.name == item.prize_name)
+                source_gift = catalog_by_name.get(
+                    gift_prices.normalize_name(item.prize_name)
                 )
             if source_gift is None:
                 raise HTTPException(status_code=400, detail="Один из выбранных предметов нельзя улучшить")
             source_gifts.append(source_gift)
-            item_price = item.prize_value_stars if item.gift is None and item.prize_value_stars is not None else source_gift.price_stars
-            from_price += item_price
+            from_price += int(source_gift.price_stars or 0)
 
         if req.mystery:
             if req.target_gift_id is not None:
@@ -995,17 +1018,31 @@ async def upgrade(
     }
 
 
-def _craft_item_value(item: InventoryItem) -> int:
+def _craft_item_value(
+    item: InventoryItem, price_map: dict[str, int] | None = None
+) -> int:
     """Цена предмета в звёздах: подарок из каталога или приз из кейса."""
-    return (
-        item.gift.price_stars
-        if item.gift is not None
-        else (item.prize_value_stars or 0)
-    )
+    return _inventory_value_stars(item, price_map)
+
+
+def _craft_outcomes_live(
+    total_stars: int, price_map: dict[str, int]
+) -> list[list]:
+    """Исходы крафта с живыми ценами каталога Gift Asset."""
+    floors = {
+        key: stars / STARS_PER_TON
+        for key, stars in price_map.items()
+    }
+    pool = gift_prices.apply_floors_to_pool(CRAFT_POOL, floors)
+    values = [gift["ton"] for gift in pool]
+    return craft_outcomes(total_stars, pool=pool, values=values)
 
 
 async def _craft_items(
-    session: AsyncSession, user: User, inventory_ids: list[int]
+    session: AsyncSession,
+    user: User,
+    inventory_ids: list[int],
+    price_map: dict[str, int],
 ) -> list[InventoryItem]:
     """Проверяет принадлежность предметов и возвращает их список."""
     items = list(await session.scalars(
@@ -1023,7 +1060,7 @@ async def _craft_items(
             status_code=404,
             detail="Один или несколько предметов не найдены в инвентаре",
         )
-    if any(_craft_item_value(item) <= 0 for item in items):
+    if any(_craft_item_value(item, price_map) <= 0 for item in items):
         raise HTTPException(400, "Один из выбранных предметов нельзя скрафтить")
     # Предметы из очереди вывода нельзя переплавлять: заявка потом
     # доставит второй подарок за уже потраченный предмет.
@@ -1060,9 +1097,10 @@ async def craft_quote(
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
 
-    items = await _craft_items(session, user, req.inventory_ids)
-    total_stars = sum(_craft_item_value(item) for item in items)
-    outcomes = craft_outcomes(total_stars)
+    price_map = await gift_prices.load_price_map(session)
+    items = await _craft_items(session, user, req.inventory_ids, price_map)
+    total_stars = sum(_craft_item_value(item, price_map) for item in items)
+    outcomes = _craft_outcomes_live(total_stars, price_map)
 
     min_stars = max(1, int(round(outcomes[0][0]["ton"] * STARS_PER_TON)))
     max_stars = max(1, int(round(outcomes[-1][0]["ton"] * STARS_PER_TON)))
@@ -1104,10 +1142,11 @@ async def craft_inventory(
         # Блокировка пользователя сериализует параллельные крафты.
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
 
-        items = await _craft_items(session, user, req.inventory_ids)
-        total_stars = sum(_craft_item_value(item) for item in items)
+        price_map = await gift_prices.load_price_map(session)
+        items = await _craft_items(session, user, req.inventory_ids, price_map)
+        total_stars = sum(_craft_item_value(item, price_map) for item in items)
 
-        outcomes = craft_outcomes(total_stars)
+        outcomes = _craft_outcomes_live(total_stars, price_map)
         if max(round(gift["ton"] * STARS_PER_TON) for gift, _w in outcomes) <= total_stars:
             raise HTTPException(
                 status_code=400,
@@ -1126,10 +1165,14 @@ async def craft_inventory(
         )
         # Если подарок есть в каталоге — кладём именно его, чтобы его можно
         # было улучшить. Иначе (классика кейсов) — приз с той же ценой.
-        catalog_gift = await session.scalar(
-            select(Gift).where(Gift.name == gift["name"])
+        catalog_by_name = {
+            gift_prices.normalize_name(row.name): row
+            for row in (await session.scalars(select(Gift))).all()
+        }
+        catalog_gift = catalog_by_name.get(
+            gift_prices.normalize_name(gift["name"])
         )
-        if catalog_gift is not None and catalog_gift.price_stars == result_stars:
+        if catalog_gift is not None and int(catalog_gift.price_stars or 0) == result_stars:
             result_item = InventoryItem(user_id=user.id, gift_id=catalog_gift.id)
         else:
             result_item = InventoryItem(

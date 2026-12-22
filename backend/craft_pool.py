@@ -46,13 +46,19 @@ CRAFT_POOL: list[dict] = _build_pool()
 CRAFT_VALUES: list[float] = [gift["ton"] for gift in CRAFT_POOL]
 
 
-def _closest_gift(target_ton: float) -> dict:
+def _closest_gift(
+    target_ton: float,
+    pool: list[dict] | None = None,
+    values: list[float] | None = None,
+) -> dict:
     """Подарок с минимальной разницей в цене; при равенстве — дешевле."""
-    index = bisect_left(CRAFT_VALUES, target_ton)
+    pool = CRAFT_POOL if pool is None else pool
+    values = [gift["ton"] for gift in pool] if values is None else values
+    index = bisect_left(values, target_ton)
     best: dict | None = None
     for candidate in (index - 1, index):
-        if 0 <= candidate < len(CRAFT_POOL):
-            gift = CRAFT_POOL[candidate]
+        if 0 <= candidate < len(pool):
+            gift = pool[candidate]
             if best is None:
                 best = gift
                 continue
@@ -64,16 +70,23 @@ def _closest_gift(target_ton: float) -> dict:
     return best
 
 
-def craft_outcomes(total_stars: int) -> list[list]:
+def craft_outcomes(
+    total_stars: int,
+    pool: list[dict] | None = None,
+    values: list[float] | None = None,
+) -> list[list]:
     """Возможные исходы для суммы: [(подарок, вес), ...].
 
     Один подарок может закрывать несколько множителей — тогда веса
-    складываются. Список отсортирован по цене подарка.
+    складываются. Список отсортирован по цене подарка. pool/values можно
+    передать с живыми ценами каталога; по умолчанию используется статика.
     """
+    pool = CRAFT_POOL if pool is None else pool
+    values = [gift["ton"] for gift in pool] if values is None else values
     total_ton = total_stars / STARS_PER_TON
     merged: dict[str, list] = {}
     for multiplier, weight in CRAFT_MULTIPLIERS:
-        gift = _closest_gift(total_ton * multiplier)
+        gift = _closest_gift(total_ton * multiplier, pool=pool, values=values)
         entry = merged.get(gift["id"])
         if entry is None:
             merged[gift["id"]] = [gift, weight]
