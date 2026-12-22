@@ -36,7 +36,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from gifts import GIFTS
 
-from config import STARS_PER_TON, WELCOME_STARS
+from config import GIFT_ASSET_API_KEY, STARS_PER_TON, WELCOME_STARS
 
 TEST_TELEGRAM_ID = 123456789
 
@@ -816,7 +816,11 @@ async def seed_db() -> None:
                     session.add(gift)
                     gifts_by_name[entry["name"]] = gift
                 else:
-                    gift.price_stars = price_stars
+                    # Если Gift Asset API подключён, не затираем последние
+                    # рыночные цены статикой при каждом рестарте: их обновит
+                    # фоновый воркер gift_prices.
+                    if not GIFT_ASSET_API_KEY:
+                        gift.price_stars = price_stars
                     gift.image_url = image_url
                     gift.is_nft = True
 

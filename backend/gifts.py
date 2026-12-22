@@ -1,6 +1,7 @@
 """Каталог подарков. СГЕНЕРИРОВАНО из CSV вместе с frontend/src/data/gifts.ts.
 
-Цены — оригинальные floor-значения из таблицы, без сжатия.
+Цены — fallback floor-значения из таблицы, без сжатия. При заданном
+GIFT_ASSET_API_KEY актуальные цены подтягивает backend/gift_prices.py.
 """
 
 GIFTS: list[dict] = [

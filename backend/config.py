@@ -55,6 +55,19 @@ TON_DEPOSIT_TTL_SECONDS = max(300, _env_int("TON_DEPOSIT_TTL_SECONDS", 3600))
 MIN_TON_DEPOSIT = _env_float("MIN_TON_DEPOSIT", 0.5)
 MAX_TON_DEPOSIT = _env_float("MAX_TON_DEPOSIT", 1000)
 
+# Gift Asset API (https://github.com/GIFT-ASSET/gift_asset_api) — актуальные
+# флоры подарков сразу с getgems, mrkt, portals и tonnel. Без ключа каталог
+# продолжает работать на статических ценах из gifts.py.
+GIFT_ASSET_API_KEY = os.getenv("GIFT_ASSET_API_KEY", "").strip()
+GIFT_ASSET_BASE_URL = (
+    os.getenv("GIFT_ASSET_BASE_URL", "https://giftasset.gifts").strip().rstrip("/")
+    or "https://giftasset.gifts"
+)
+GIFT_ASSET_SYNC_INTERVAL_SECONDS = max(
+    60, _env_int("GIFT_ASSET_SYNC_INTERVAL_SECONDS", 300)
+)
+GIFT_ASSET_TIMEOUT_SECONDS = max(5, _env_int("GIFT_ASSET_TIMEOUT_SECONDS", 20))
+
 # Публичный адрес бэкенда. На Railway переменная RAILWAY_PUBLIC_DOMAIN
 # появляется автоматически, если у сервиса есть домен.
 def _public_base_url() -> str:

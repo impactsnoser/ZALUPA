@@ -50,6 +50,7 @@ from telegram_auth import get_init_data, verify_telegram_id, get_user_with_acces
 import telegram_bot
 import gift_vault
 import gift_userbot
+import gift_prices
 import live_feed
 import daily_digest
 from admin import router as admin_router
@@ -100,11 +101,14 @@ async def lifespan(app: FastAPI):
     await gift_vault.start_worker()
     # Дневная сводка админу в бота.
     await daily_digest.start_worker()
+    # Актуальные floor-цены подарков из Gift Asset API.
+    await gift_prices.start_worker()
     # Ракета: фазы раунда продвигаются фоном по таймеру, а не поллингом.
     await start_rocket_ticker()
     yield
     await stop_rocket_ticker()
     await daily_digest.stop_worker()
+    await gift_prices.stop_worker()
     await gift_vault.stop_worker()
     await gift_userbot.stop()
     await close_db()
@@ -249,6 +253,8 @@ async def health(session: AsyncSession = Depends(get_session)):
         )[:12],
         # Диагностика банка без походов в Telegram: видно, подключён ли вывод.
         **await gift_vault.vault_flags(session),
+        # Диагностика синхронизации цен Gift Asset API.
+        "gift_prices": gift_prices.status(),
     }
 
 
