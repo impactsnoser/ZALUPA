@@ -55,18 +55,22 @@ TON_DEPOSIT_TTL_SECONDS = max(300, _env_int("TON_DEPOSIT_TTL_SECONDS", 3600))
 MIN_TON_DEPOSIT = _env_float("MIN_TON_DEPOSIT", 0.5)
 MAX_TON_DEPOSIT = _env_float("MAX_TON_DEPOSIT", 1000)
 
-# Gift Asset API (https://github.com/GIFT-ASSET/gift_asset_api) — актуальные
-# флоры подарков сразу с getgems, mrkt, portals и tonnel. Без ключа каталог
-# продолжает работать на статических ценах из gifts.py.
-GIFT_ASSET_API_KEY = os.getenv("GIFT_ASSET_API_KEY", "").strip()
-GIFT_ASSET_BASE_URL = (
-    os.getenv("GIFT_ASSET_BASE_URL", "https://giftasset.gifts").strip().rstrip("/")
-    or "https://giftasset.gifts"
+# Getgems Public API (https://getgems.io/public-api) — актуальные floor-цены
+# коллекций подарков в TON. Ключ покупается на https://getgems.io/public-api
+# (вход через TON Connect). Без ключа каталог продолжает работать на
+# статических ценах из gifts.py.
+GETGEMS_API_KEY = os.getenv("GETGEMS_API_KEY", "").strip()
+GETGEMS_BASE_URL = (
+    os.getenv("GETGEMS_BASE_URL", "https://api.getgems.io/public-api")
+    .strip()
+    .rstrip("/")
+    or "https://api.getgems.io/public-api"
 )
-GIFT_ASSET_SYNC_INTERVAL_SECONDS = max(
-    60, _env_int("GIFT_ASSET_SYNC_INTERVAL_SECONDS", 300)
+# Лимит Getgems — 400 запросов за 5 минут, поэтому минимум 300 секунд.
+GETGEMS_SYNC_INTERVAL_SECONDS = max(
+    300, _env_int("GETGEMS_SYNC_INTERVAL_SECONDS", 900)
 )
-GIFT_ASSET_TIMEOUT_SECONDS = max(5, _env_int("GIFT_ASSET_TIMEOUT_SECONDS", 20))
+GETGEMS_TIMEOUT_SECONDS = max(5, _env_int("GETGEMS_TIMEOUT_SECONDS", 20))
 
 # Публичный адрес бэкенда. На Railway переменная RAILWAY_PUBLIC_DOMAIN
 # появляется автоматически, если у сервиса есть домен.

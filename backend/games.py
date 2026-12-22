@@ -26,7 +26,7 @@ from config import (
     MAX_LUCK, SELL_COEF, STARS_PER_TON, VAULT_RESERVE_REQUIRED,
     REQUIRED_SUBSCRIPTION_CHANNELS,
 )
-import gift_prices
+import getgems_prices
 import live_feed
 import telegram_bot
 from craft_data import (
@@ -109,14 +109,14 @@ def _case(case_id: str) -> dict:
 
 
 async def _live_cases(session: AsyncSession) -> list[dict]:
-    """Кейсы с ценами подарков из актуального каталога Gift Asset."""
-    floors = await gift_prices.load_ton_floors(session)
-    return gift_prices.apply_floors_to_cases(CASES, floors)
+    """Кейсы с ценами подарков из актуального каталога Getgems."""
+    floors = await getgems_prices.load_ton_floors(session)
+    return getgems_prices.apply_floors_to_cases(CASES, floors)
 
 
 async def _with_live_prices(session: AsyncSession, case: dict) -> dict:
-    floors = await gift_prices.load_ton_floors(session)
-    return gift_prices.apply_floors_to_cases([case], floors)[0]
+    floors = await getgems_prices.load_ton_floors(session)
+    return getgems_prices.apply_floors_to_cases([case], floors)[0]
 
 
 async def _live_case(session: AsyncSession, case_id: str) -> dict:
@@ -532,14 +532,14 @@ async def _battle_view(session: AsyncSession, battle: CaseBattle, viewer_id: int
     if battle.status == "completed":
         creator_item = await session.get(InventoryItem, battle.creator_inventory_id)
         opponent_item = await session.get(InventoryItem, battle.opponent_inventory_id)
-        price_map = await gift_prices.load_price_map(session)
+        price_map = await getgems_prices.load_price_map(session)
 
         def prize_view(item: InventoryItem | None) -> dict | None:
             if item is None:
                 return None
             name = item.prize_name or "Подарок"
             value = price_map.get(
-                gift_prices.normalize_name(item.prize_name or ""),
+                getgems_prices.normalize_name(item.prize_name or ""),
                 item.prize_value_stars or 0,
             )
             return {

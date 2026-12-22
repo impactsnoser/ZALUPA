@@ -188,7 +188,7 @@ export default function App() {
     void refreshWallet();
   }, [refreshWallet]);
 
-  // Живые цены призов кейсов из Gift Asset (фолбэк — статический каталог).
+  // Живые цены призов кейсов из Getgems API (фолбэк — статический каталог).
   useEffect(() => {
     let alive = true;
     api.getCases()

@@ -50,7 +50,7 @@ from telegram_auth import get_init_data, verify_telegram_id, get_user_with_acces
 import telegram_bot
 import gift_vault
 import gift_userbot
-import gift_prices
+import getgems_prices
 import live_feed
 import daily_digest
 from admin import router as admin_router
@@ -101,14 +101,14 @@ async def lifespan(app: FastAPI):
     await gift_vault.start_worker()
     # Дневная сводка админу в бота.
     await daily_digest.start_worker()
-    # Актуальные floor-цены подарков из Gift Asset API.
-    await gift_prices.start_worker()
+    # Актуальные floor-цены подарков из Getgems Public API.
+    await getgems_prices.start_worker()
     # Ракета: фазы раунда продвигаются фоном по таймеру, а не поллингом.
     await start_rocket_ticker()
     yield
     await stop_rocket_ticker()
     await daily_digest.stop_worker()
-    await gift_prices.stop_worker()
+    await getgems_prices.stop_worker()
     await gift_vault.stop_worker()
     await gift_userbot.stop()
     await close_db()
@@ -203,13 +203,13 @@ def _inventory_value_stars(
 ) -> int:
     """Актуальная стоимость предмета инвентаря в звёздах.
 
-    Подарки каталога уже хранят живую цену Gift Asset в Gift.price_stars.
+    Подарки каталога уже хранят живую цену Getgems в Gift.price_stars.
     Кейсовые призы без gift_id сопоставляются с каталогом по названию,
     чтобы в интерфейсе и при продаже/апгрейде/крафте была одна цена.
     """
     if item.gift is not None:
         return int(item.gift.price_stars or 0)
-    return gift_prices.lookup_price_stars(
+    return getgems_prices.lookup_price_stars(
         price_map or {}, item.prize_name, int(item.prize_value_stars or 0)
     )
 
@@ -273,8 +273,8 @@ async def health(session: AsyncSession = Depends(get_session)):
         )[:12],
         # Диагностика банка без походов в Telegram: видно, подключён ли вывод.
         **await gift_vault.vault_flags(session),
-        # Диагностика синхронизации цен Gift Asset API.
-        "gift_prices": gift_prices.status(),
+        # Диагностика синхронизации цен Getgems Public API.
+        "getgems_prices": getgems_prices.status(),
     }
 
 
@@ -298,7 +298,7 @@ async def get_user(
         await session.refresh(item, attribute_names=["gift"])
 
     nft_names = await _nft_gift_names(session)
-    price_map = await gift_prices.load_price_map(session)
+    price_map = await getgems_prices.load_price_map(session)
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -416,7 +416,7 @@ async def get_inventory(
         )
     ).all()
     nft_names = await _nft_gift_names(session)
-    price_map = await gift_prices.load_price_map(session)
+    price_map = await getgems_prices.load_price_map(session)
     return {"items": [_inventory_dict(item, nft_names, price_map) for item in items]}
 
 
@@ -450,7 +450,7 @@ async def sell_inventory_item(
             detail="Этот подарок уже стоит в очереди на вывод и не может быть продан",
         )
 
-    price_map = await gift_prices.load_price_map(session)
+    price_map = await getgems_prices.load_price_map(session)
     value = _inventory_value_stars(item, price_map)
 
     sell_stars = max(1, int(round(value * SELL_COEF)))
@@ -511,7 +511,7 @@ async def sell_all_inventory(
             detail="Все подарки уже стоят в очереди на вывод и не могут быть проданы",
         )
 
-    price_map = await gift_prices.load_price_map(session)
+    price_map = await getgems_prices.load_price_map(session)
     sold_stars = 0
     for item in sellable:
         value = _inventory_value_stars(item, price_map)
@@ -889,7 +889,7 @@ async def upgrade(
         source_gifts: list[Gift] = []
         from_price = bet_stars
         catalog_by_name = {
-            gift_prices.normalize_name(gift.name): gift
+            getgems_prices.normalize_name(gift.name): gift
             for gift in (await session.scalars(select(Gift))).all()
         }
         for item in items:
@@ -898,7 +898,7 @@ async def upgrade(
             source_gift = item.gift
             if source_gift is None and item.prize_name:
                 source_gift = catalog_by_name.get(
-                    gift_prices.normalize_name(item.prize_name)
+                    getgems_prices.normalize_name(item.prize_name)
                 )
             if source_gift is None:
                 raise HTTPException(status_code=400, detail="Один из выбранных предметов нельзя улучшить")
@@ -1028,12 +1028,12 @@ def _craft_item_value(
 def _craft_outcomes_live(
     total_stars: int, price_map: dict[str, int]
 ) -> list[list]:
-    """Исходы крафта с живыми ценами каталога Gift Asset."""
+    """Исходы крафта с живыми ценами каталога Getgems."""
     floors = {
         key: stars / STARS_PER_TON
         for key, stars in price_map.items()
     }
-    pool = gift_prices.apply_floors_to_pool(CRAFT_POOL, floors)
+    pool = getgems_prices.apply_floors_to_pool(CRAFT_POOL, floors)
     values = [gift["ton"] for gift in pool]
     return craft_outcomes(total_stars, pool=pool, values=values)
 
@@ -1097,7 +1097,7 @@ async def craft_quote(
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
 
-    price_map = await gift_prices.load_price_map(session)
+    price_map = await getgems_prices.load_price_map(session)
     items = await _craft_items(session, user, req.inventory_ids, price_map)
     total_stars = sum(_craft_item_value(item, price_map) for item in items)
     outcomes = _craft_outcomes_live(total_stars, price_map)
@@ -1142,7 +1142,7 @@ async def craft_inventory(
         # Блокировка пользователя сериализует параллельные крафты.
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
 
-        price_map = await gift_prices.load_price_map(session)
+        price_map = await getgems_prices.load_price_map(session)
         items = await _craft_items(session, user, req.inventory_ids, price_map)
         total_stars = sum(_craft_item_value(item, price_map) for item in items)
 
@@ -1166,11 +1166,11 @@ async def craft_inventory(
         # Если подарок есть в каталоге — кладём именно его, чтобы его можно
         # было улучшить. Иначе (классика кейсов) — приз с той же ценой.
         catalog_by_name = {
-            gift_prices.normalize_name(row.name): row
+            getgems_prices.normalize_name(row.name): row
             for row in (await session.scalars(select(Gift))).all()
         }
         catalog_gift = catalog_by_name.get(
-            gift_prices.normalize_name(gift["name"])
+            getgems_prices.normalize_name(gift["name"])
         )
         if catalog_gift is not None and int(catalog_gift.price_stars or 0) == result_stars:
             result_item = InventoryItem(user_id=user.id, gift_id=catalog_gift.id)
