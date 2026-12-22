@@ -35,6 +35,7 @@ const ACTION_LABELS: Record<string, string> = {
   vault_reconcile: "Сверка банка",
   promo_create: "Создал промокод",
   promo_delete: "Удалил промокод",
+  reset_users: "Сброс данных игроков",
 };
 
 function actionTime(value: string | null) {
@@ -83,6 +84,7 @@ export default function AdminModal({
   const [logBusy, setLogBusy] = useState(false);
   const [rtp, setRtp] = useState<RtpReport | null>(null);
   const [rtpBusy, setRtpBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const tonRate = starsPerTon ?? 100;
 
   const load = useCallback(async () => {
@@ -208,6 +210,34 @@ export default function AdminModal({
       setError(err instanceof Error ? err.message : "Не удалось синхронизировать банк");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resetUsersNow() {
+    const answer = window.prompt(
+      "Это удалит ВСЕ данные игроков: балансы, инвентарь, историю игр, статистику профиля (лучший дроп, любимый кейс), платежи и активации промокодов.\n" +
+        "Каталог подарков, настройки игр, промокоды и банк подарков не пострадают.\n\n" +
+        "Введите RESET для подтверждения:",
+    );
+    if ((answer ?? "").trim().toUpperCase() !== "RESET") {
+      setNote("Сброс отменён: подтверждение не введено.");
+      return;
+    }
+    setResetBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.resetUsersData(telegramId);
+      setNote(`Данные игроков сброшены: очищено таблиц — ${result.cleared.length}.`);
+      setUsers([]);
+      onChanged();
+      void load();
+      void loadVault();
+      void loadPromos();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось сбросить данные");
+    } finally {
+      setResetBusy(false);
     }
   }
 
@@ -995,6 +1025,24 @@ export default function AdminModal({
             </div>
           </>
         )}
+      </section>
+
+      <section className="admin-block">
+        <h3 className="admin-title">Сброс данных перед запуском</h3>
+        <p className="fine">
+          Полностью удаляет игроков: балансы, инвентарь, историю игр, платежи,
+          статистику профиля (лучший дроп, любимый кейс), активации промокодов
+          и заявки на вывод. Каталог подарков, настройки игр, промокоды и банк
+          подарков не трогаются. Доступно только владельцам (ADMIN_IDS); после
+          сброса игроки заново регистрируются при первом входе.
+        </p>
+        <button
+          className="btn wide danger"
+          onClick={() => void resetUsersNow()}
+          disabled={resetBusy || busy}
+        >
+          {resetBusy ? "Стираем…" : "Стереть данные игроков"}
+        </button>
       </section>
     </Sheet>
   );

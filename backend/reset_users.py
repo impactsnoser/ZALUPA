@@ -1,64 +1,82 @@
 #!/usr/bin/env python3
 """Полный сброс пользовательских данных перед релизом.
-Сохраняет: каталог подарков (Gift), настройки кейсов, настройки игр, админов.
-Удаляет: пользователей, инвентарь, транзакции, выигрыши, ставки, сессии, платежи и т.д.
+
+Используется из CLI (``python backend/manage.py reset-users``) и из
+админ-панели (``POST /api/admin/reset-users``) — один и тот же список
+таблиц, чтобы кнопка в панели и скрипт чистили одно и то же.
+
+Удаляет всё, что относится к игрокам: самих пользователей и их балансы,
+инвентарь, транзакции, ленту выигрышей (лучший дроп, любимый кейс),
+апгрейды, сессии «Мин» и «Ракетки», битвы кейсов, платежи, активации
+промокодов, отметки о бесплатных кейсах, заявки на вывод подарков и
+журнал действий админки.
+
+Сохраняет: каталог подарков (``gifts``), настройки игр
+(``app_settings``), промокоды (``promo_codes``), сток банка подарков
+(``vault_gifts``) и подключение Telegram Business
+(``telegram_business_connections``). Админ-права владельцев живут в
+``ADMIN_IDS`` и переживают сброс; права, выданные через панель
+(``users.is_admin``), удаляются вместе с пользователями.
 """
-import asyncio
-import os
-import sys
 
-sys.path.insert(0, os.path.dirname(__file__))
+from __future__ import annotations
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, inspect, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+
 from database import (
-    Base, User, Gift, VaultGift, LiveWin, Upgrade, WalletTransaction,
-    AppSetting, Payment, MinesSession, RocketSession, RocketRound,
-    RocketBet, CaseBattle, InventoryItem,
-    TelegramBusinessConnection, GiftWithdrawal, get_engine
+    AdminAction,
+    CaseBattle,
+    FreeCaseOpen,
+    GiftWithdrawal,
+    InventoryItem,
+    LiveWin,
+    MinesSession,
+    Payment,
+    PromoActivation,
+    RocketBet,
+    RocketRound,
+    RocketSession,
+    Upgrade,
+    User,
+    WalletTransaction,
 )
 
-async def reset_users():
-    engine = get_engine()
-    
-    async with engine.begin() as conn:
-        # Отключаем FK для SQLite
-        if conn.dialect.name == "sqlite":
-            await conn.execute(text("PRAGMA foreign_keys = OFF"))
-        
-        # Удаляем все пользовательские данные (в порядке зависимостей)
-        tables_to_clear = [
-            WalletTransaction,
-            InventoryItem,
-            LiveWin,
-            Upgrade,
-            Payment,
-            MinesSession,
-            RocketRound,
-            RocketBet,
-            RocketSession,
-            
-            CaseBattle,
-            GiftWithdrawal,
-            TelegramBusinessConnection,
-            VaultGift,
-            User,
-        ]
-        
-        for table in tables_to_clear:
-            await conn.execute(delete(table))
-            print(f"  Очищено: {table.__tablename__}")
-        
-        # Сбрасываем автоинкремент для SQLite
-        if conn.dialect.name == "sqlite":
-            for table in tables_to_clear:
-                await conn.execute(text(f"DELETE FROM sqlite_sequence WHERE name = '{table.__tablename__}'"))
-            await conn.execute(text("PRAGMA foreign_keys = ON"))
-        
-        # Сохраняем AppSetting (настройки игр, return factor)
-        # и Gift (каталог подарков) - они не трогаются
-        
-        print("\n✓ Пользовательские данные полностью сброшены")
-        print("  Сохранены: Gift (каталог), AppSetting (настройки игр)")
+# Порядок важен: сначала дочерние таблицы, в конце сами пользователи.
+# LiveWin и AdminAction хранят telegram_id без FK — чистим явно.
+USER_DATA_TABLES = (
+    WalletTransaction,   # история баланса
+    InventoryItem,       # инвентарь и подарки в профиле
+    LiveWin,             # лента выигрышей: лучший дроп, любимый кейс
+    Upgrade,             # история апгрейдов
+    Payment,             # счета на пополнение
+    MinesSession,        # партии «Мин»
+    RocketBet,           # ставки «Ракетки» (дочерняя к rocket_rounds)
+    RocketRound,         # мультиплеерные раунды «Ракетки»
+    RocketSession,       # одиночные партии «Ракетки»
+    CaseBattle,          # битвы кейсов 1v1
+    GiftWithdrawal,      # заявки на вывод подарков
+    PromoActivation,     # активации промокодов игроками
+    FreeCaseOpen,        # отметки о бесплатных кейсах за сутки
+    AdminAction,         # журнал действий админки
+    User,                # сами игроки: балансы, снежинки, рефералы
+)
 
-if __name__ == "__main__":
-    asyncio.run(reset_users())
+
+async def reset_user_data(db: AsyncSession | AsyncConnection) -> list[str]:
+    """Удалить все пользовательские данные одной транзакцией.
+
+    ``db`` — сессия или соединение SQLAlchemy; коммит делает вызывающий.
+    Возвращает список очищенных таблиц в порядке удаления.
+    Таблицы, которых ещё нет в БД (свежая миграция), пропускаются.
+    """
+    cleared: list[str] = []
+    for model in USER_DATA_TABLES:
+        try:
+            await db.execute(delete(model))
+        except OperationalError:
+            # Таблица ещё не создана (свежая БД без миграций) — пропускаем.
+            continue
+        cleared.append(model.__tablename__)
+    return cleared

@@ -783,6 +783,11 @@ export const api = {
       `/api/admin/vault/sync?telegram_id=${telegramId}`,
       { method: "POST" },
     ),
+  resetUsersData: (telegramId: number) =>
+    request<{ ok: boolean; cleared: string[] }>(
+      `/api/admin/reset-users?telegram_id=${telegramId}`,
+      { method: "POST", body: JSON.stringify({ confirm: "RESET" }) },
+    ),
   adminPromos: (telegramId: number) =>
     request<{ promos: AdminPromo[] }>(`/api/admin/promos?telegram_id=${telegramId}`),
   createPromo: (

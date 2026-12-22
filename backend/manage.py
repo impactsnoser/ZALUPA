@@ -1,83 +1,55 @@
 #!/usr/bin/env python3
-"""Управляющие команды для проекта.
-Запуск: python -m backend.manage <command>
+"""Управляющие команды проекта.
 
-Commands:
-  reset-users  - Полный сброс пользовательских данных (инвентарь, балансы, история, сессии)
-                Сохраняет каталог подарков (Gift) и настройки игр (AppSetting).
+Запуск из корня репозитория:
+    python backend/manage.py reset-users        # с подтверждением
+    python backend/manage.py reset-users --yes  # без вопросов (скрипты)
+
+reset-users — полный сброс пользовательских данных перед релизом:
+игроки, балансы, инвентарь, история игр, платежи, активации промокодов,
+заявки на вывод. Сохраняются каталог подарков, настройки игр,
+промокоды и банк подарков. Тот же список таблиц чистит кнопка в
+админ-панели (POST /api/admin/reset-users).
 """
+
+from __future__ import annotations
+
 import asyncio
-import sys
 import os
+import sys
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from sqlalchemy import delete, text
-from database import (
-    get_engine, User, Gift, VaultGift, LiveWin, Upgrade, WalletTransaction,
-    AppSetting, Payment, MinesSession, RocketSession, RocketRound,
-    RocketBet, CaseBattle, InventoryItem,
-    TelegramBusinessConnection, GiftWithdrawal
-)
+from database import SessionLocal
+from reset_users import reset_user_data
 
-async def reset_users():
-    """Полный сброс пользовательских данных перед релизом."""
-    engine = get_engine()
-    
-    async with engine.begin() as conn:
-        # Отключаем FK для SQLite
-        if conn.dialect.name == "sqlite":
-            await conn.execute(text("PRAGMA foreign_keys = OFF"))
-        
-        # Удаляем все пользовательские данные (в порядке зависимостей)
-        tables_to_clear = [
-            WalletTransaction,
-            InventoryItem,
-            LiveWin,
-            Upgrade,
-            Payment,
-            MinesSession,
-            RocketRound,
-            RocketBet,
-            RocketSession,
-            
-            CaseBattle,
-            GiftWithdrawal,
-            TelegramBusinessConnection,
-            VaultGift,
-            User,
-        ]
-        
-        for table in tables_to_clear:
-            await conn.execute(delete(table))
-            print(f"  Очищено: {table.__tablename__}")
-        
-        # Сбрасываем автоинкремент для SQLite
-        if conn.dialect.name == "sqlite":
-            for table in tables_to_clear:
-                await conn.execute(text(f"DELETE FROM sqlite_sequence WHERE name = '{table.__tablename__}'"))
-            await conn.execute(text("PRAGMA foreign_keys = ON"))
-        
-        print("\n✓ Пользовательские данные полностью сброшены")
-        print("  Сохранены: Gift (каталог), AppSetting (настройки игр)")
 
-async def main():
-    if len(sys.argv) < 2:
+async def reset_users() -> None:
+    async with SessionLocal() as session:
+        cleared = await reset_user_data(session)
+        await session.commit()
+    for name in cleared:
+        print(f"  Очищено: {name}")
+    print()
+    print("✓ Пользовательские данные полностью сброшены")
+    print("  Сохранены: каталог подарков, настройки игр, промокоды, банк подарков")
+
+
+async def main() -> None:
+    args = sys.argv[1:]
+    if not args or args[0] != "reset-users":
         print(__doc__)
         sys.exit(1)
-    
-    command = sys.argv[1]
-    
-    if command == "reset-users":
-        confirm = input("⚠️  Это УДАЛИТ ВСЕ данные пользователей (балансы, инвентарь, историю). Каталог подарков и настройки сохранятся. Продолжить? (yes/no): ")
-        if confirm.lower() == "yes":
-            await reset_users()
-        else:
+    if "--yes" not in args:
+        answer = input(
+            "⚠️  Это удалит ВСЁ: игроков, балансы, инвентарь, историю игр. "
+            "Продолжить? (yes/no): "
+        )
+        if answer.strip().lower() != "yes":
             print("Отменено.")
-    else:
-        print(f"Неизвестная команда: {command}")
-        print(__doc__)
-        sys.exit(1)
+            return
+    await reset_users()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

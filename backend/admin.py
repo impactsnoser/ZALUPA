@@ -36,8 +36,9 @@ from game_settings import (
     MIN_GLOBAL_RETURN_FACTOR,
     get_global_return_factor,
 )
+from reset_users import reset_user_data
 from telegram_auth import get_init_data, verify_telegram_id
-from wallet import _add_transaction, _cache_invalidate
+from wallet import _add_transaction, _cache_clear_all, _cache_invalidate
 
 router = APIRouter(prefix="/api/admin")
 
@@ -407,6 +408,52 @@ async def admin_vault_reconcile(
     _log_admin(session, telegram_id, "vault_reconcile")
     await session.commit()
     return {"ok": True, **result, "status": await gift_vault.vault_status(session)}
+
+
+class ResetUsersRequest(BaseModel):
+    confirm: str = Field(min_length=1, max_length=16)
+
+
+@router.post("/reset-users")
+@limiter.limit("1/minute")
+async def admin_reset_users(
+    request: Request,
+    req: ResetUsersRequest,
+    telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    init_data: str | None = Depends(get_init_data),
+):
+    """Полный сброс пользовательских данных перед релизом.
+
+    Удаляет игроков, балансы, инвентарь, историю игр, платежи, активации
+    промокодов и заявки на вывод. Сохраняет каталог подарков, настройки
+    игр, промокоды и банк подарков. Доступно только владельцам из
+    ADMIN_IDS; в теле нужно подтвердить словом RESET (см. reset_users.py).
+    """
+    await _load_admin(session, telegram_id, init_data)
+    if not is_root_admin(telegram_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Сброс доступен только владельцам из ADMIN_IDS",
+        )
+    if req.confirm.strip().upper() != "RESET":
+        raise HTTPException(
+            status_code=400,
+            detail='Для подтверждения отправьте {"confirm": "RESET"}',
+        )
+
+    cleared = await reset_user_data(session)
+    _cache_clear_all()
+    # Журнал админки чистится вместе со всеми данными — оставляем запись
+    # о самом сбросе, чтобы аудит показывал, кто и когда чистил базу.
+    _log_admin(
+        session,
+        telegram_id,
+        "reset_users",
+        detail=f"очищено таблиц: {len(cleared)}",
+    )
+    await session.commit()
+    return {"ok": True, "cleared": cleared}
 
 
 def _promo_dict(promo: PromoCode) -> dict:
