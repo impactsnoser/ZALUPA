@@ -67,3 +67,12 @@ async def test_upgrade_rejects_empty_stake():
             session=AsyncMock(),
         )
     assert excinfo.value.status_code == 422
+
+
+
+def test_upgrade_uses_auth_dependency():
+    from telegram_auth import get_user
+
+    route = next(route for route in main.app.routes if getattr(route, "path", None) == "/api/upgrade")
+    user_dependency = next(dep for dep in route.dependant.dependencies if dep.name == "user")
+    assert user_dependency.call is get_user

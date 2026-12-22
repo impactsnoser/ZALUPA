@@ -287,7 +287,7 @@ async def list_gifts(session: AsyncSession = Depends(get_session)):
 
 
 @app.get("/api/user/{telegram_id}")
-async def get_user(
+async def get_user_profile(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
