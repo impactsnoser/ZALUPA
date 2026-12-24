@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type BestDrop, type FavoriteCase, type InventoryItem, type SellResult, type WinterStatus, type WithdrawalInfo } from "../api";
+import { api, type BestDrop, type FavoriteCase, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
@@ -116,7 +116,6 @@ export default function ProfilePage({
   onDeposit,
   onAdmin,
   onSold,
-  onReward,
   onMenu,
   refLoadInventory,
 }: {
@@ -133,7 +132,6 @@ export default function ProfilePage({
   onDeposit: () => void;
   onAdmin: () => void;
   onSold: (result: SellResult) => void;
-  onReward?: (balanceTon: number, message: string) => void;
   onMenu: (label: string) => void;
   refLoadInventory?: React.MutableRefObject<() => void>;
 }) {
@@ -144,9 +142,6 @@ export default function ProfilePage({
   const [withdrawBusy, setWithdrawBusy] = useState<Set<number>>(new Set());
   const [cancelBusy, setCancelBusy] = useState<Set<number>>(new Set());
   const [withdrawals, setWithdrawals] = useState<Record<number, WithdrawalInfo>>({});
-  const [winter, setWinter] = useState<WinterStatus | null>(null);
-  const [winterBusy, setWinterBusy] = useState(false);
-  const [winterAmount, setWinterAmount] = useState("");
   const [bankReady, setBankReady] = useState<boolean | null>(null);
   const [inventoryOpen, setInventoryOpen] = useState(true);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -190,45 +185,6 @@ export default function ProfilePage({
       /* банк может быть не настроен — это не ошибка экрана */
     }
   }, [telegramId]);
-
-  const loadWinter = useCallback(async () => {
-    try {
-      setWinter(await api.winterStatus(telegramId));
-    } catch {
-      setWinter(null);
-    }
-  }, [telegramId]);
-
-  useEffect(() => {
-    void loadWinter();
-  }, [loadWinter]);
-
-  const handleWinterExchange = async () => {
-    if (winterBusy || !winter) return;
-    const amount = Math.round(Number(winterAmount));
-    if (!Number.isFinite(amount) || amount < winter.min_exchange) {
-      alert(`Минимум для обмена — ${winter.min_exchange} снежинок`);
-      return;
-    }
-    if (amount > winter.snowflakes) {
-      alert("Снежинок не хватает");
-      return;
-    }
-    setWinterBusy(true);
-    try {
-      const result = await api.winterExchange(telegramId, amount);
-      setWinter(result);
-      setWinterAmount("");
-      const message = `+${fmt(result.reward_ton)} TON · обмен ${result.exchanged} снежинок ❄`;
-      if (onReward) onReward(result.balance_ton, message);
-      else alert(message);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Не удалось обменять снежинки");
-      void loadWinter();
-    } finally {
-      setWinterBusy(false);
-    }
-  };
 
   useEffect(() => {
     void loadInventory();
@@ -481,40 +437,6 @@ export default function ProfilePage({
           Пополнить
         </button>
       </div>
-
-      {winter && (
-        <div className="winter-card">
-          <div className="winter-card-text">
-            <small>Зимний ивент ❄</small>
-            <b>Снежинок: {winter.snowflakes}</b>
-            <span>
-              Капают за ставки в играх · обмен: {winter.min_exchange} снежинок ={" "}
-              {fmt((winter.min_exchange * winter.rate_stars_per_flake) / tonRate)} TON
-            </span>
-          </div>
-          <div className="winter-exchange-row">
-            <input
-              className="winter-amount"
-              type="number"
-              inputMode="numeric"
-              min={winter.min_exchange}
-              step="10"
-              placeholder={`от ${winter.min_exchange}`}
-              value={winterAmount}
-              disabled={winterBusy}
-              onChange={(e) => setWinterAmount(e.target.value)}
-              aria-label="Сколько снежинок обменять"
-            />
-            <button
-              className="btn primary winter-exchange-btn"
-              onClick={() => void handleWinterExchange()}
-              disabled={winterBusy || winter.snowflakes < winter.min_exchange}
-            >
-              {winterBusy ? "…" : "Обменять"}
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className="profile-inventory">
         <div className="inventory-toolbar">

@@ -10,7 +10,6 @@ import FriendsPage from "./pages/FriendsPage";
 import ProfilePage from "./pages/ProfilePage";
 import type { Transaction } from "./modals/InfoModal";
 import BrandIntro from "./ui/BrandIntro";
-import Snowfall from "./ui/Snowfall";
 import AccessDenied from "./ui/AccessDenied";
 
 // Lazy load games & modals — не тащить их в стартовый бандл:
@@ -175,16 +174,6 @@ export default function App() {
     [refreshWallet],
   );
 
-  const handleReward = useCallback(
-    (balanceTon: number, message: string) => {
-      setBalance(balanceTon);
-      setToast(message);
-      tg?.HapticFeedback?.notificationOccurred("success");
-      void refreshWallet();
-    },
-    [refreshWallet],
-  );
-
   useEffect(() => {
     void refreshWallet();
   }, [refreshWallet]);
@@ -251,8 +240,6 @@ export default function App() {
         <AccessDenied onRetry={refreshWallet} />
       )}
       <BrandIntro />
-      {/* Снег — только на главной (кейсы); в играх своя графика, там не нужен */}
-      {tab === "cases" && !game && <Snowfall />}
       <div className="edge-glow" aria-hidden="true" />
       <header className="topbar">
         <button className="who" onClick={() => go("profile")} aria-label="Профиль">
@@ -297,7 +284,6 @@ export default function App() {
             onDeposit={() => setDepositOpen(true)}
             onAdmin={() => setAdminOpen(true)}
             onSold={handleSold}
-            onReward={handleReward}
             onMenu={(l) =>
               l === "Друзья"
                 ? go("friends")

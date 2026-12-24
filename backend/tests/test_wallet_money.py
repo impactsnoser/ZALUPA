@@ -179,65 +179,6 @@ async def test_send_welcome_uses_referral_state(session, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Зимний ивент: снежинки и обмен
-
-def test_winter_status_shape():
-    user = MagicMock()
-    user.snowflakes = 42
-    status = wallet._winter_status(user)
-    assert status["snowflakes"] == 42
-    assert status["rate_stars_per_flake"] == wallet.WINTER_STARS_PER_FLAKE
-    assert status["min_exchange"] == wallet.WINTER_MIN_EXCHANGE
-
-
-def test_award_snowflake_increments():
-    import games as games_module
-
-    user = MagicMock()
-    user.snowflakes = None
-    games_module._award_snowflake(user)
-    assert user.snowflakes == 1
-    games_module._award_snowflake(user, 4)
-    assert user.snowflakes == 5
-
-
-async def test_winter_exchange_below_min_rejected(monkeypatch):
-    monkeypatch.setattr(wallet.limiter, "enabled", False)
-    from fastapi import HTTPException
-
-    with pytest.raises(HTTPException) as excinfo:
-        await wallet.winter_exchange(
-            request=MagicMock(),
-            req=wallet.WinterExchangeRequest(telegram_id=111, snowflakes=5),
-            user=MagicMock(telegram_id=111),
-            session=AsyncMock(),
-        )
-    assert excinfo.value.status_code == 400
-
-
-async def test_winter_exchange_insufficient_flakes(monkeypatch):
-    monkeypatch.setattr(wallet.limiter, "enabled", False)
-    from fastapi import HTTPException
-
-    user = MagicMock()
-    user.telegram_id = 111
-    user.snowflakes = 5
-    session = AsyncMock()
-    cm = MagicMock()
-    cm.__aenter__ = AsyncMock()
-    cm.__aexit__ = AsyncMock(return_value=False)
-    session.begin = MagicMock(return_value=cm)
-    with patch.object(
-        wallet, "_user_by_telegram_id", new=AsyncMock(return_value=user)
-    ):
-        with pytest.raises(HTTPException) as excinfo:
-            await wallet.winter_exchange(
-                request=MagicMock(),
-                req=wallet.WinterExchangeRequest(telegram_id=111, snowflakes=20),
-                user=user,
-                session=session,
-            )
-    assert excinfo.value.status_code == 400
 
 
 def test_parse_promo_duration_bounds():
