@@ -63,9 +63,9 @@ USER_DATA_TABLES = (
     GiftWithdrawal,      # заявки на вывод подарков
     PromoActivation,     # активации промокодов игроками
     FreeCaseOpen,        # отметки о бесплатных кейсах за сутки
-    GiveawayWinner,      # победители розыгрышей и выданные призы
+    GiveawayWinner,      # победители розыгрышей (список для ЛС)
     GiveawayTicket,      # билеты розыгрышей
-    GiveawayPrize,       # призовые места розыгрышей
+    GiveawayPrize,       # старый пул призов розыгрышей (совместимость)
     Giveaway,            # сами розыгрыши
     AdminAction,         # журнал действий админки
     User,                # сами игроки: балансы, рефералы

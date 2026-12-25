@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type BestDrop, type FavoriteCase, type GiveawayWin, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
+import { api, type BestDrop, type FavoriteCase, type InventoryItem, type SellResult, type WithdrawalInfo } from "../api";
 import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { Glyph, Ton } from "../ui/Icons";
@@ -94,20 +94,6 @@ function BadgeArtwork({ item }: { item: DropArt | null }) {
   );
 }
 
-function GiveawayWinArt({ win }: { win: GiveawayWin }) {
-  const [failed, setFailed] = useState(false);
-  const src = win.image_url && !failed ? win.image_url : giftArtworkPath(win.title);
-  if (!src) return <span>🎁</span>;
-  return (
-    <img
-      src={src}
-      alt={win.title}
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 function ProfileAvatar({ photoUrl, initial, name }: { photoUrl: string | null; initial: string; name: string }) {
   const [failed, setFailed] = useState(false);
   if (photoUrl && !failed) {
@@ -150,7 +136,6 @@ export default function ProfilePage({
   refLoadInventory?: React.MutableRefObject<() => void>;
 }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [wins, setWins] = useState<GiveawayWin[]>([]);
   const [loading, setLoading] = useState(true);
   const [sellBusy, setSellBusy] = useState<Set<number>>(new Set());
   const [sellAllBusy, setSellAllBusy] = useState(false);
@@ -175,15 +160,6 @@ export default function ProfilePage({
     }
   }, [telegramId]);
 
-  const loadWins = useCallback(async () => {
-    try {
-      const data = await api.getGiveawayWins(telegramId);
-      setWins(data.wins ?? []);
-    } catch {
-      setWins([]);
-    }
-  }, [telegramId]);
-
   // Регистрируем loadInventory в рефе, чтобы CaseModal мог его вызвать
   useEffect(() => {
     if (refLoadInventory) {
@@ -195,10 +171,6 @@ export default function ProfilePage({
       }
     };
   }, [loadInventory, refLoadInventory]);
-
-  useEffect(() => {
-    void loadWins();
-  }, [loadWins]);
 
   const loadWithdrawals = useCallback(async () => {
     try {
@@ -631,36 +603,6 @@ export default function ProfilePage({
           </>
         )}
       </div>
-
-      {wins.length > 0 && (
-        <div className="profile-giveaway-wins">
-          <div className="profile-giveaway-wins-head">
-            <b>NFT-подарки за розыгрыши</b>
-            <span>{wins.length}</span>
-          </div>
-          <p className="fine">
-            Подарки закреплены в профиле по итогам розыгрышей.
-          </p>
-          <div className="giveaway-wins-grid">
-            {wins.map((win) => (
-              <article className="giveaway-win-card" key={win.id}>
-                <div className="giveaway-win-art">
-                  <GiveawayWinArt win={win} />
-                </div>
-                <b title={win.title}>{win.title}</b>
-                <small>
-                  {win.giveaway_title} · {win.place} место
-                </small>
-                <small className="giveaway-win-date">
-                  {win.won_at
-                    ? new Date(win.won_at).toLocaleDateString("ru-RU")
-                    : "NFT в профиле"}
-                </small>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
 
       <div className="menu">
         <h3 className="menu-section-title">Разделы</h3>

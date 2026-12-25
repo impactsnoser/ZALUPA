@@ -1,29 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GiveawayChannel, type GiveawayStatus } from "../api";
-import { giftArtworkPath } from "../data/giftArtwork";
-import { fmt } from "../lib/format";
 import { tg } from "../telegram";
-
-function GiveawayArt({
-  title,
-  imageUrl,
-}: {
-  title: string;
-  imageUrl: string | null;
-}) {
-  const [failed, setFailed] = useState(false);
-  const src = imageUrl && !failed ? imageUrl : giftArtworkPath(title);
-  if (!src) return <span className="giveaway-art-fallback">🎁</span>;
-  return (
-    <img
-      className="giveaway-art-img"
-      src={src}
-      alt={title}
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
-  );
-}
 
 function dateLabel(value: string | null): string {
   if (!value) return "";
@@ -169,31 +146,16 @@ export default function GiveawayPage({
               )}
               <span>
                 Участников: {active.participants} · билетов: {active.tickets_total}
-                {" "}· призовых мест: {active.places}
+                {" "}· победителей: {active.places}
               </span>
             </div>
           </div>
 
-          <h3 className="sub-title">
-            Призы · мест: {active.places}
-          </h3>
           <p className="fine">
-            Каждый победитель получит случайный NFT-подарок из списка. Подарок
-            закрепляется в профиле — без инвентаря и вывода.
+            Победителей выбирает администратор по билетам: выиграть может любой
+            участник с билетом, а шанс тем выше, чем больше билетов. Призы
+            вручает администратор.
           </p>
-          <div className="giveaway-prizes">
-            {active.prizes.map((prize) => (
-              <div className="giveaway-prize gift" key={prize.id}>
-                <span className="giveaway-art">
-                  <GiveawayArt title={prize.title} imageUrl={prize.image_url} />
-                </span>
-                <span className="giveaway-prize-text">
-                  <b>{prize.title}</b>
-                  <small>NFT-подарок · {fmt(prize.amount_ton)} TON</small>
-                </span>
-              </div>
-            ))}
-          </div>
 
           <h3 className="sub-title">Твои билеты</h3>
           <div className="giveaway-tickets">
@@ -226,6 +188,10 @@ export default function GiveawayPage({
             <p>
               <b>+1 билет</b> — за каждое пополнение от 3 TON (TON или
               Telegram Stars). Количество пополнений не ограничено.
+            </p>
+            <p>
+              <b>Шанс победы</b> — у любого участника с билетами, но тем выше,
+              чем больше у него билетов.
             </p>
           </div>
 
@@ -322,18 +288,9 @@ export default function GiveawayPage({
                 {last.winners.map((winner) => (
                   <div className="giveaway-winner" key={winner.place}>
                     <span className="giveaway-place">{winner.place}</span>
-                    <span className="giveaway-winner-art">
-                      <GiveawayArt title={winner.title} imageUrl={winner.image_url} />
-                    </span>
                     <span className="giveaway-winner-text">
-                      <b>
-                        {winner.username ? `@${winner.username}` : "Игрок"} —{" "}
-                        {winner.title}
-                      </b>
-                      <small>
-                        {winner.tickets_count} бил. · NFT-подарок закреплён в
-                        профиле
-                      </small>
+                      <b>{winner.username ? `@${winner.username}` : "Игрок"}</b>
+                      <small>{winner.tickets_count} бил.</small>
                     </span>
                   </div>
                 ))}

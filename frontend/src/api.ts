@@ -227,34 +227,12 @@ export interface WithdrawalsResponse {
   withdrawals: WithdrawalInfo[];
 }
 
-export interface GiveawayPrize {
-  id: number;
-  place: number;
-  gift_id: number | null;
-  title: string;
-  image_url: string | null;
-  amount_stars: number;
-  amount_ton: number;
-}
-
 export interface GiveawayWinner {
   place: number;
-  gift_id: number | null;
-  title: string;
-  image_url: string | null;
-  amount_stars: number;
-  amount_ton: number;
   username: string | null;
   tickets_count: number;
   user_id?: number;
   telegram_id?: number;
-}
-
-export interface GiveawayWin extends GiveawayWinner {
-  id: number;
-  giveaway_id: number;
-  giveaway_title: string;
-  won_at: string | null;
 }
 
 export interface GiveawayInfo {
@@ -268,7 +246,6 @@ export interface GiveawayInfo {
   ends_at: string | null;
   created_at: string | null;
   finished_at: string | null;
-  prizes: GiveawayPrize[];
   participants: number;
   tickets_total: number;
   tickets: { participation: number; friend: number; deposit: number };
@@ -701,10 +678,6 @@ export const api = {
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
   getGiveawayStatus: (telegramId: number) =>
     request<GiveawayStatus>(`/api/giveaway/status?telegram_id=${telegramId}`),
-  getGiveawayWins: (telegramId: number) =>
-    request<{ wins: GiveawayWin[] }>(
-      `/api/giveaway/wins?telegram_id=${telegramId}`,
-    ),
   joinGiveaway: (telegramId: number) =>
     request<{ ok: boolean; already_joined: boolean } & GiveawayStatus>(
       `/api/giveaway/join?telegram_id=${telegramId}`,
@@ -721,7 +694,6 @@ export const api = {
       description?: string | null;
       ends_at?: string | null;
       places: number;
-      prizes: { gift_id: number }[];
     },
   ) =>
     request<{ ok: boolean; giveaway: GiveawayInfo }>(

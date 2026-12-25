@@ -577,7 +577,7 @@ class Giveaway(Base):
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     # active → finished (победители выбраны) | cancelled (отменён админом)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", index=True)
-    # Сколько победителей/призовых мест разыгрывается (по умолчанию 30).
+    # Сколько победителей выбрать (по умолчанию 30).
     places: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
     # После ends_at билеты больше не начисляются; победителей выбирает админ.
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -591,11 +591,10 @@ class Giveaway(Base):
 
 
 class GiveawayPrize(Base):
-    """NFT-подарок из списка призов розыгрыша.
+    """Устаревший пул призов розыгрыша (оставлен для совместимости схемы).
 
-    Победители получают случайный подарок из этого списка (с повторами).
-    place — порядок в списке, gift_id/title/image_url/amount_stars — снимок
-    подарка каталога на момент запуска розыгрыша.
+    Актуальная версия призы автоматически не распределяет: список
+    победителей отправляется админам в ЛС.
     """
 
     __tablename__ = "giveaway_prizes"
@@ -648,7 +647,7 @@ class GiveawayTicket(Base):
 
 
 class GiveawayWinner(Base):
-    """Победитель розыгрыша и закреплённый за ним NFT-подарок."""
+    """Победитель розыгрыша (для истории, списка в админке и отчёта в ЛС)."""
 
     __tablename__ = "giveaway_winners"
     __table_args__ = (
@@ -870,14 +869,13 @@ async def _migrate_upgrades(connection) -> None:
 
 
 async def _migrate_giveaways(connection) -> None:
-    """Догоняем схему розыгрыша: призы стали NFT-подарками из списка.
+    """Догоняем схему розыгрыша: places и поля старых NFT-призов.
 
-    * giveaways.places — число призовых мест (по умолчанию 30);
-    * giveaway_prizes.gift_id — выбранный подарок каталога;
-    * giveaway_prizes.image_url — картинка подарка из списка;
-    * giveaway_winners.gift_id/prize_image_url — закреплённый подарок;
-    * prize_id у победителя больше не обязателен и не уникален: один и тот же
-      подарок из списка может достаться нескольким победителям.
+    * giveaways.places — число победителей (по умолчанию 30);
+    * giveaway_prizes.gift_id/image_url — старый пул подарков каталога;
+    * giveaway_winners.gift_id/prize_image_url — старый закреплённый подарок;
+    * prize_id у победителя не обязателен и не уникален: в старой версии один
+      и тот же подарок из списка мог достаться нескольким победителям.
     """
     if connection.dialect.name != "postgresql":
         return
