@@ -559,8 +559,14 @@ async def _send_winners_report(
     winners: list[GiveawayWinner],
     requester_id: int,
 ) -> None:
-    """Отправить список победителей в ЛС админам и тому, кто нажал «Разыграть»."""
-    recipients = set(ADMIN_IDS) | {int(requester_id)}
+    """Отправить список победителей в ЛС владельцам из ADMIN_IDS.
+
+    Победителям бот ничего не отправляет. Если ADMIN_IDS не задан (локальный
+    запуск), отчёт уходит тому, кто нажал «Разыграть».
+    """
+    recipients = set(ADMIN_IDS)
+    if not recipients:
+        recipients.add(int(requester_id))
     chunks = _winner_report_messages(giveaway, stats, winners)
     for chat_id in sorted(recipients):
         for chunk in chunks:
@@ -582,8 +588,8 @@ async def admin_draw_giveaway(
     уникальных участников. Любой участник с билетами может выиграть; шанс
     пропорционален числу билетов, повторный выигрыш в одном розыгрыше
     исключён. Банк, инвентарь, баланс и профиль не затрагиваются: список
-    победителей с никами, Telegram ID и числом билетов уходит в ЛС админам,
-    а каждому победителю — короткое поздравление.
+    победителей с никами, Telegram ID и числом билетов уходит в ЛС админам.
+    Самим победителям бот ничего не пишет.
     """
     await _require_admin(session, telegram_id, init_data)
     giveaway = await session.scalar(
@@ -654,14 +660,6 @@ async def admin_draw_giveaway(
 
     stats = await _ticket_stats(session, giveaway.id)
     await _send_winners_report(giveaway, stats, winners, telegram_id)
-    for winner in winners:
-        await telegram_bot.notify_user(
-            winner.telegram_id,
-            (
-                f"🏆 Розыгрыш «{giveaway.title}»: ты занял {winner.place} место! "
-                f"Билетов: {winner.tickets_count}. С тобой свяжется администратор."
-            ),
-        )
 
     return {"ok": True, "giveaway": await _admin_giveaway_dict(session, giveaway)}
 

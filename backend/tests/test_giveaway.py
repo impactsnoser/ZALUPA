@@ -276,13 +276,11 @@ async def test_draw_picks_distinct_winners_and_sends_report_to_dm(session, monke
     assert "@u401 (ID 401) — 2 бил." in report
     assert "@u402 (ID 402) — 1 бил." in report
 
-    # Победители получают поздравление, но без обещания NFT-подарка.
-    congrats = [call for call in calls if "ты занял" in call.args[1]]
-    assert {call.args[0] for call in congrats} == {401, 402}
-    for call in congrats:
-        assert "NFT" not in call.args[1]
-        assert "свяжется администратор" in call.args[1]
-    assert notify.await_count == 3  # 1 отчёт + 2 поздравления
+    # Уведомление только админам: победителям бот ничего не пишет.
+    assert notify.await_count == 1
+    assert {call.args[0] for call in calls} == {admin.telegram_id}
+    assert not any(call.args[0] in {401, 402} for call in calls)
+    assert not any("ты занял" in call.args[1] for call in calls)
 
     # Призы никуда не зачисляются: баланс, история и пул призов не меняются.
     for user in (first, second):
@@ -305,7 +303,7 @@ async def test_draw_picks_distinct_winners_and_sends_report_to_dm(session, monke
     assert excinfo.value.status_code == 400
 
 
-async def test_draw_report_goes_to_admins_and_requester(session, monkeypatch):
+async def test_draw_report_goes_only_to_admins_not_winners(session, monkeypatch):
     owner_id = 777
     admin = await _user(session, 9006, is_admin=True)
     player = await _user(session, 420)
@@ -336,10 +334,10 @@ async def test_draw_report_goes_to_admins_and_requester(session, monkeypatch):
         for call in notify.await_args_list
         if "Список победителей" in call.args[1]
     ]
-    assert set(report_chats) == {owner_id, admin.telegram_id}
-    assert len(report_chats) == 2
-    congrats = [call for call in notify.await_args_list if "ты занял" in call.args[1]]
-    assert [call.args[0] for call in congrats] == [player.telegram_id]
+    assert report_chats == [owner_id]
+    assert notify.await_count == 1
+    assert not any(call.args[0] == player.telegram_id for call in notify.await_args_list)
+    assert not any(call.args[0] == admin.telegram_id for call in notify.await_args_list)
 
 
 async def test_draw_respects_places_limit(session, monkeypatch):
