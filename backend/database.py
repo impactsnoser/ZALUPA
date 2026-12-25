@@ -577,6 +577,8 @@ class Giveaway(Base):
     description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     # active → finished (победители выбраны) | cancelled (отменён админом)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", index=True)
+    # Сколько победителей/призовых мест разыгрывается (по умолчанию 30).
+    places: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
     # После ends_at билеты больше не начисляются; победителей выбирает админ.
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -589,7 +591,12 @@ class Giveaway(Base):
 
 
 class GiveawayPrize(Base):
-    """Призовое место розыгрыша: зачисляется звёздами на баланс победителя."""
+    """NFT-подарок из списка призов розыгрыша.
+
+    Победители получают случайный подарок из этого списка (с повторами).
+    place — порядок в списке, gift_id/title/image_url/amount_stars — снимок
+    подарка каталога на момент запуска розыгрыша.
+    """
 
     __tablename__ = "giveaway_prizes"
     __table_args__ = (
@@ -601,7 +608,11 @@ class GiveawayPrize(Base):
         ForeignKey("giveaways.id", ondelete="CASCADE"), index=True, nullable=False
     )
     place: Mapped[int] = mapped_column(Integer, nullable=False)
+    gift_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gifts.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     title: Mapped[str] = mapped_column(String(120), nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String, nullable=True)
     amount_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
@@ -637,11 +648,10 @@ class GiveawayTicket(Base):
 
 
 class GiveawayWinner(Base):
-    """Победитель розыгрыша и выданный ему приз."""
+    """Победитель розыгрыша и закреплённый за ним NFT-подарок."""
 
     __tablename__ = "giveaway_winners"
     __table_args__ = (
-        UniqueConstraint("giveaway_id", "prize_id", name="uq_giveaway_winner_prize"),
         UniqueConstraint("giveaway_id", "user_id", name="uq_giveaway_winner_user"),
     )
 
@@ -649,8 +659,12 @@ class GiveawayWinner(Base):
     giveaway_id: Mapped[int] = mapped_column(
         ForeignKey("giveaways.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    prize_id: Mapped[int] = mapped_column(
-        ForeignKey("giveaway_prizes.id", ondelete="CASCADE"), nullable=False
+    # Ссылка на элемент списка призов (для истории); может отсутствовать.
+    prize_id: Mapped[int | None] = mapped_column(
+        ForeignKey("giveaway_prizes.id", ondelete="SET NULL"), nullable=True
+    )
+    gift_id: Mapped[int | None] = mapped_column(
+        ForeignKey("gifts.id", ondelete="SET NULL"), index=True, nullable=True
     )
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
@@ -659,6 +673,7 @@ class GiveawayWinner(Base):
     username: Mapped[str | None] = mapped_column(String, nullable=True)
     place: Mapped[int] = mapped_column(Integer, nullable=False)
     prize_title: Mapped[str] = mapped_column(String(120), nullable=False)
+    prize_image_url: Mapped[str | None] = mapped_column(String, nullable=True)
     amount_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tickets_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
@@ -854,6 +869,41 @@ async def _migrate_upgrades(connection) -> None:
         )
 
 
+async def _migrate_giveaways(connection) -> None:
+    """Догоняем схему розыгрыша: призы стали NFT-подарками из списка.
+
+    * giveaways.places — число призовых мест (по умолчанию 30);
+    * giveaway_prizes.gift_id — выбранный подарок каталога;
+    * giveaway_prizes.image_url — картинка подарка из списка;
+    * giveaway_winners.gift_id/prize_image_url — закреплённый подарок;
+    * prize_id у победителя больше не обязателен и не уникален: один и тот же
+      подарок из списка может достаться нескольким победителям.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    await connection.execute(text(
+        "ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS places INTEGER NOT NULL DEFAULT 30"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_prizes ADD COLUMN IF NOT EXISTS gift_id INTEGER"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_prizes ADD COLUMN IF NOT EXISTS image_url VARCHAR"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_winners ADD COLUMN IF NOT EXISTS gift_id INTEGER"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_winners ADD COLUMN IF NOT EXISTS prize_image_url VARCHAR"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_winners ALTER COLUMN prize_id DROP NOT NULL"
+    ))
+    await connection.execute(text(
+        "ALTER TABLE giveaway_winners DROP CONSTRAINT IF EXISTS uq_giveaway_winner_prize"
+    ))
+
+
 async def init_db() -> None:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -863,6 +913,7 @@ async def init_db() -> None:
         await _migrate_gift_withdrawals(connection)
         await _migrate_promo_codes(connection)
         await _migrate_upgrades(connection)
+        await _migrate_giveaways(connection)
 
 
 async def seed_db() -> None:

@@ -15,6 +15,7 @@ from database import (
     AdminAction,
     Base,
     FreeCaseOpen,
+    Gift,
     Giveaway,
     GiveawayPrize,
     GiveawayTicket,
@@ -36,6 +37,7 @@ async def session(tmp_path):
         User.__table__,
         WalletTransaction.__table__,
         FreeCaseOpen.__table__,
+        Gift.__table__,
         Giveaway.__table__,
         GiveawayPrize.__table__,
         GiveawayTicket.__table__,
@@ -66,17 +68,45 @@ async def _user(session, telegram_id: int, **kwargs) -> User:
     return user
 
 
-async def _giveaway(session, title="Тест", prizes=((1, "Приз", 500),)) -> Giveaway:
-    row = Giveaway(title=title, status="active", created_by=1)
+async def _gift(
+    session, name: str, price_stars: int = 1000, *, is_nft: bool = True
+) -> Gift:
+    gift = Gift(
+        name=name,
+        price_stars=price_stars,
+        image_url=f"/prizes/{name.lower().replace(' ', '-')}.png",
+        is_nft=is_nft,
+    )
+    session.add(gift)
+    await session.flush()
+    return gift
+
+
+async def _giveaway(
+    session,
+    title: str = "Тест",
+    *,
+    places: int = 1,
+    gift_count: int = 1,
+    pool: list[Gift] | None = None,
+) -> Giveaway:
+    row = Giveaway(title=title, status="active", created_by=1, places=places)
     session.add(row)
     await session.flush()
-    for place, prize_title, amount_stars in prizes:
+    if pool is None:
+        pool = [
+            await _gift(session, f"NFT {index}", price_stars=1000 * index)
+            for index in range(1, gift_count + 1)
+        ]
+    for place, gift in enumerate(pool, start=1):
         session.add(
             GiveawayPrize(
                 giveaway_id=row.id,
                 place=place,
-                title=prize_title,
-                amount_stars=amount_stars,
+                gift_id=gift.id,
+                title=gift.name,
+                image_url=gift.image_url,
+                amount_stars=gift.price_stars,
             )
         )
     await session.commit()
@@ -225,14 +255,16 @@ async def test_join_requires_all_channel_subscriptions(session, monkeypatch):
     assert row_row.status == "active"
 
 
-async def test_draw_picks_distinct_winners_and_credits_prizes(session, monkeypatch):
+async def test_draw_picks_distinct_winners_and_assigns_nft_gifts(session, monkeypatch):
     admin = await _user(session, 9001, is_admin=True)
     first = await _user(session, 401)
     second = await _user(session, 402)
+    gifts = [
+        await _gift(session, "Plush Pepe", 699_900),
+        await _gift(session, "Heart Locket", 155_000),
+    ]
     row = await _giveaway(
-        session,
-        title="Новый год",
-        prizes=((1, "Первое место", 1000), (2, "Второе место", 500)),
+        session, title="Новый год", places=30, pool=gifts
     )
     session.add_all(
         [
@@ -244,7 +276,6 @@ async def test_draw_picks_distinct_winners_and_credits_prizes(session, monkeypat
     await session.commit()
     notify = AsyncMock()
     monkeypatch.setattr(giveaway.telegram_bot, "notify_user", notify)
-    monkeypatch.setattr("wallet._cache_invalidate", MagicMock())
 
     result = await giveaway.admin_draw_giveaway(
         request=MagicMock(),
@@ -256,25 +287,35 @@ async def test_draw_picks_distinct_winners_and_credits_prizes(session, monkeypat
 
     assert result["ok"] is True
     assert result["giveaway"]["status"] == "finished"
+    # Мест 30, но уникальных участников двое — победителей двое.
     winners = result["giveaway"]["winners"]
     assert len(winners) == 2
     assert {winner["user_id"] for winner in winners} == {first.id, second.id}
     assert {winner["place"] for winner in winners} == {1, 2}
     assert notify.await_count == 2
 
+    gifts_by_id = {gift.id: gift for gift in gifts}
+    for winner in winners:
+        gift = gifts_by_id[winner["gift_id"]]
+        assert winner["title"] == gift.name
+        assert winner["image_url"] == gift.image_url
+        assert winner["amount_stars"] == gift.price_stars
+        assert "закреплён в твоём профиле" in notify.await_args_list[0].args[1]
+
+    # NFT-подарки только фиксируются в профиле: баланс и история не меняются.
     for user in (first, second):
         await session.refresh(user)
-    prize_by_place = {prize["place"]: prize for prize in result["giveaway"]["prizes"]}
-    balances = {first.id: first.balance_stars, second.id: second.balance_stars}
-    for winner in winners:
-        assert balances[winner["user_id"]] == prize_by_place[winner["place"]]["amount_stars"]
-    assert sum(balances.values()) == 1500
+        assert user.balance_stars == 0
+    tx_count = len((await session.scalars(select(WalletTransaction))).all())
+    assert tx_count == 0
 
-    tx_kinds = [
-        tx.kind
-        for tx in (await session.scalars(select(WalletTransaction))).all()
-    ]
-    assert tx_kinds == ["giveaway", "giveaway"]
+    first_wins = await giveaway.giveaway_my_wins(user=first, session=session)
+    assert len(first_wins["wins"]) == 1
+    win = first_wins["wins"][0]
+    assert win["giveaway_title"] == "Новый год"
+    assert win["gift_id"] in gifts_by_id
+    assert win["title"] == gifts_by_id[win["gift_id"]].name
+    assert win["image_url"] == gifts_by_id[win["gift_id"]].image_url
 
     # Повторный розыгрыш завершённого запрещён.
     with pytest.raises(HTTPException) as excinfo:
@@ -286,6 +327,38 @@ async def test_draw_picks_distinct_winners_and_credits_prizes(session, monkeypat
             init_data=None,
         )
     assert excinfo.value.status_code == 400
+
+
+async def test_draw_respects_places_limit(session, monkeypatch):
+    admin = await _user(session, 9005, is_admin=True)
+    users = [await _user(session, 410 + index) for index in range(3)]
+    gifts = [await _gift(session, "Scared Cat", 28_970)]
+    row = await _giveaway(session, title="Два места", places=2, pool=gifts)
+    session.add_all(
+        GiveawayTicket(
+            giveaway_id=row.id,
+            user_id=user.id,
+            kind="participation",
+            reference="self",
+        )
+        for user in users
+    )
+    await session.commit()
+    monkeypatch.setattr(giveaway.telegram_bot, "notify_user", AsyncMock())
+
+    result = await giveaway.admin_draw_giveaway(
+        request=MagicMock(),
+        giveaway_id=row.id,
+        telegram_id=admin.telegram_id,
+        session=session,
+        init_data=None,
+    )
+
+    winners = result["giveaway"]["winners"]
+    assert len(winners) == 2
+    assert {winner["place"] for winner in winners} == {1, 2}
+    assert len({winner["user_id"] for winner in winners}) == 2
+    assert all(winner["title"] == "Scared Cat" for winner in winners)
 
 
 async def test_draw_without_tickets_is_rejected(session):
@@ -305,11 +378,12 @@ async def test_draw_without_tickets_is_rejected(session):
 
 async def test_admin_create_rejects_second_active(session):
     admin = await _user(session, 9003, is_admin=True)
+    nft = await _gift(session, "Plush Pepe", 699_900)
     req = giveaway.GiveawayCreateRequest(
         title="Первый",
         description="",
         ends_at=None,
-        prizes=[giveaway.GiveawayPrizeInput(title="Приз", amount_stars=100)],
+        prizes=[giveaway.GiveawayPrizeInput(gift_id=nft.id)],
     )
     created = await giveaway.admin_create_giveaway(
         request=MagicMock(),
@@ -319,7 +393,12 @@ async def test_admin_create_rejects_second_active(session):
         init_data=None,
     )
     assert created["ok"] is True
-    assert created["giveaway"]["prizes"][0]["amount_stars"] == 100
+    assert created["giveaway"]["places"] == 30
+    prize = created["giveaway"]["prizes"][0]
+    assert prize["gift_id"] == nft.id
+    assert prize["title"] == "Plush Pepe"
+    assert prize["image_url"] == nft.image_url
+    assert prize["amount_stars"] == 699_900
 
     with pytest.raises(HTTPException) as excinfo:
         await giveaway.admin_create_giveaway(
@@ -330,6 +409,61 @@ async def test_admin_create_rejects_second_active(session):
             init_data=None,
         )
     assert excinfo.value.status_code == 409
+
+
+async def test_admin_create_validates_nft_gifts_and_custom_places(session):
+    admin = await _user(session, 9004, is_admin=True)
+    nft = await _gift(session, "Heart Locket", 155_000)
+    plain = await _gift(session, "Мишка", 1_500, is_nft=False)
+
+    missing = giveaway.GiveawayCreateRequest(
+        title="Нет подарка",
+        places=5,
+        prizes=[giveaway.GiveawayPrizeInput(gift_id=999_999)],
+    )
+    with pytest.raises(HTTPException) as excinfo:
+        await giveaway.admin_create_giveaway(
+            request=MagicMock(),
+            req=missing,
+            telegram_id=admin.telegram_id,
+            session=session,
+            init_data=None,
+        )
+    assert excinfo.value.status_code == 400
+    assert "не найден" in excinfo.value.detail
+
+    not_nft = giveaway.GiveawayCreateRequest(
+        title="Не NFT",
+        places=5,
+        prizes=[giveaway.GiveawayPrizeInput(gift_id=plain.id)],
+    )
+    with pytest.raises(HTTPException) as excinfo:
+        await giveaway.admin_create_giveaway(
+            request=MagicMock(),
+            req=not_nft,
+            telegram_id=admin.telegram_id,
+            session=session,
+            init_data=None,
+        )
+    assert excinfo.value.status_code == 400
+    assert "NFT" in excinfo.value.detail
+
+    custom = giveaway.GiveawayCreateRequest(
+        title="Пять мест",
+        description=" Конкурс на NFT ",
+        places=5,
+        prizes=[giveaway.GiveawayPrizeInput(gift_id=nft.id)],
+    )
+    created = await giveaway.admin_create_giveaway(
+        request=MagicMock(),
+        req=custom,
+        telegram_id=admin.telegram_id,
+        session=session,
+        init_data=None,
+    )
+    assert created["giveaway"]["places"] == 5
+    assert created["giveaway"]["description"] == "Конкурс на NFT"
+    assert created["giveaway"]["prizes"][0]["title"] == "Heart Locket"
 
 
 async def test_has_prior_activity_checks_case_and_deposit_history(session):

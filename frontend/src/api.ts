@@ -230,14 +230,18 @@ export interface WithdrawalsResponse {
 export interface GiveawayPrize {
   id: number;
   place: number;
+  gift_id: number | null;
   title: string;
+  image_url: string | null;
   amount_stars: number;
   amount_ton: number;
 }
 
 export interface GiveawayWinner {
   place: number;
+  gift_id: number | null;
   title: string;
+  image_url: string | null;
   amount_stars: number;
   amount_ton: number;
   username: string | null;
@@ -246,11 +250,20 @@ export interface GiveawayWinner {
   telegram_id?: number;
 }
 
+export interface GiveawayWin extends GiveawayWinner {
+  id: number;
+  giveaway_id: number;
+  giveaway_title: string;
+  won_at: string | null;
+}
+
 export interface GiveawayInfo {
   id: number;
   title: string;
   description: string | null;
   status: "active" | "finished" | "cancelled";
+  /** Сколько победителей (призовых мест) разыгрывается. */
+  places: number;
   accepting: boolean;
   ends_at: string | null;
   created_at: string | null;
@@ -688,6 +701,10 @@ export const api = {
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
   getGiveawayStatus: (telegramId: number) =>
     request<GiveawayStatus>(`/api/giveaway/status?telegram_id=${telegramId}`),
+  getGiveawayWins: (telegramId: number) =>
+    request<{ wins: GiveawayWin[] }>(
+      `/api/giveaway/wins?telegram_id=${telegramId}`,
+    ),
   joinGiveaway: (telegramId: number) =>
     request<{ ok: boolean; already_joined: boolean } & GiveawayStatus>(
       `/api/giveaway/join?telegram_id=${telegramId}`,
@@ -703,7 +720,8 @@ export const api = {
       title: string;
       description?: string | null;
       ends_at?: string | null;
-      prizes: { title: string; amount_stars: number }[];
+      places: number;
+      prizes: { gift_id: number }[];
     },
   ) =>
     request<{ ok: boolean; giveaway: GiveawayInfo }>(

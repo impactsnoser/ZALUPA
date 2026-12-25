@@ -5,6 +5,7 @@ import {
   type AdminCaseSetting,
   type AdminPromo,
   type AdminUser,
+  type Gift,
   type GiveawayInfo,
   type RtpReport,
   type VaultStatus,
@@ -101,9 +102,10 @@ export default function AdminModal({
   const [gwTitle, setGwTitle] = useState("");
   const [gwDescription, setGwDescription] = useState("");
   const [gwEndsAt, setGwEndsAt] = useState("");
-  const [gwPrizes, setGwPrizes] = useState<{ title: string; ton: string }[]>([
-    { title: "1 место", ton: "" },
-  ]);
+  const [gwPlaces, setGwPlaces] = useState("30");
+  const [gwGifts, setGwGifts] = useState<Gift[] | null>(null);
+  const [gwGiftsError, setGwGiftsError] = useState("");
+  const [gwGiftIds, setGwGiftIds] = useState<number[]>([]);
   const tonRate = starsPerTon ?? 100;
 
   const load = useCallback(async () => {
@@ -181,6 +183,23 @@ export default function AdminModal({
   useEffect(() => {
     void loadGiveaways();
   }, [loadGiveaways]);
+
+  const loadGwGifts = useCallback(async () => {
+    setGwGiftsError("");
+    try {
+      const list = await api.getGifts();
+      setGwGifts(list.filter((gift) => gift.is_nft));
+    } catch (err) {
+      setGwGifts(null);
+      setGwGiftsError(
+        err instanceof Error ? err.message : "Не удалось загрузить NFT-подарки",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGwGifts();
+  }, [loadGwGifts]);
 
   async function loadRtp(days: number) {
     setRtpBusy(true);
@@ -278,24 +297,28 @@ export default function AdminModal({
     }
   }
 
+  function toggleGwGift(giftId: number) {
+    setGwGiftIds((cur) =>
+      cur.includes(giftId)
+        ? cur.filter((id) => id !== giftId)
+        : [...cur, giftId],
+    );
+  }
+
   async function createGiveaway() {
     const title = gwTitle.trim();
     if (!title) {
       setError("Введите название розыгрыша");
       return;
     }
-    const prizes: { title: string; amount_stars: number }[] = [];
-    for (let index = 0; index < gwPrizes.length; index += 1) {
-      const item = gwPrizes[index];
-      const ton = Number(item.ton.replace(",", "."));
-      if (!Number.isFinite(ton) || ton <= 0) {
-        setError(`Приз №${index + 1}: введите сумму в TON больше 0`);
-        return;
-      }
-      prizes.push({
-        title: item.title.trim() || `${index + 1} место`,
-        amount_stars: Math.round(ton * tonRate),
-      });
+    const places = Number(gwPlaces);
+    if (!Number.isInteger(places) || places < 1 || places > 200) {
+      setError("Количество призовых мест — целое число от 1 до 200");
+      return;
+    }
+    if (gwGiftIds.length === 0) {
+      setError("Выберите хотя бы один NFT-подарок из списка");
+      return;
     }
     let endsAt: string | null = null;
     if (gwEndsAt.trim()) {
@@ -314,15 +337,17 @@ export default function AdminModal({
         title,
         description: gwDescription.trim() || null,
         ends_at: endsAt,
-        prizes,
+        places,
+        prizes: gwGiftIds.map((giftId) => ({ gift_id: giftId })),
       });
       setNote(
-        `Розыгрыш «${result.giveaway.title}» запущен: призовых мест — ${result.giveaway.prizes.length}`,
+        `Розыгрыш «${result.giveaway.title}» запущен: ${result.giveaway.places} призовых мест, в списке ${result.giveaway.prizes.length} NFT-подарков`,
       );
       setGwTitle("");
       setGwDescription("");
       setGwEndsAt("");
-      setGwPrizes([{ title: "", ton: "" }]);
+      setGwPlaces("30");
+      setGwGiftIds([]);
       void loadGiveaways();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось создать розыгрыш");
@@ -334,7 +359,7 @@ export default function AdminModal({
   async function drawGiveaway(row: GiveawayInfo) {
     if (
       !window.confirm(
-        `Завершить розыгрыш «${row.title}» и выбрать победителей? Призы сразу зачислятся на баланс победителей.`,
+        `Завершить розыгрыш «${row.title}» и выбрать победителей? Каждый победитель получит случайный NFT-подарок из списка; подарки закрепятся в профилях.`,
       )
     ) {
       return;
@@ -356,11 +381,13 @@ export default function AdminModal({
         `Розыгрыш «${row.title}» завершён. Победителей: ${winners.length}` +
           (winners.length > 0
             ? ` (${winners
-                .map((winner) => `${winner.place}. ${winner.username ? `@${winner.username}` : "игрок"}`)
+                .map(
+                  (winner) =>
+                    `${winner.place}. ${winner.username ? `@${winner.username}` : "игрок"} — ${winner.title}`,
+                )
                 .join(", ")})`
             : ""),
       );
-      onChanged();
       void loadGiveaways();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось провести розыгрыш");
@@ -815,10 +842,11 @@ export default function AdminModal({
           +1 пригласившему за первое действие друга (кейс или пополнение),
           +1 за каждое пополнение от 3 TON в эквиваленте (TON или Stars).
           Билеты начисляются только после подписки на обязательные каналы
-          проекта. Активные билеты принимаются до указанной даты; победителей
-          выбирает админ кнопкой «Разыграть» — призы сразу зачисляются на
-          баланс, при количестве участников меньше числа призов часть призов
-          останется неразыгранной.
+          проекта. Победителей — от 1 до 200 (по умолчанию 30): админ задаёт
+          список NFT-подарков из каталога, каждый победитель получает случайный
+          подарок из списка. Подарок закрепляется в профиле без инвентаря,
+          продажи и вывода. Если участников меньше мест, подарки получат все
+          участники.
         </p>
 
         {giveawaysError ? (
@@ -851,14 +879,15 @@ export default function AdminModal({
                   </span>
                 </div>
                 <div className="admin-row">
-                  <span className="admin-label">Призы</span>
+                  <span className="admin-label">Мест</span>
+                  <span>{row.places}</span>
+                </div>
+                <div className="admin-row">
+                  <span className="admin-label">Пул NFT</span>
                   <span>
                     {row.prizes
-                      .map(
-                        (prize) =>
-                          `${prize.place}. ${prize.title} — ${fmt(prize.amount_ton)} TON`,
-                      )
-                      .join("; ")}
+                      .map((prize) => `${prize.title} (${fmt(prize.amount_ton)} TON)`)
+                      .join(", ")}
                   </span>
                 </div>
                 {row.ends_at && (
@@ -882,7 +911,7 @@ export default function AdminModal({
                           (winner) =>
                             `${winner.place}. ${
                               winner.username ? `@${winner.username}` : "игрок"
-                            } — ${winner.title} (${fmt(winner.amount_ton)} TON)`,
+                            } — ${winner.title}`,
                         )
                         .join("; ")}
                     </span>
@@ -940,69 +969,110 @@ export default function AdminModal({
             />
           </label>
 
-          <div className="admin-prizes-editor">
-            {gwPrizes.map((prize, index) => (
-              <div className="admin-prize-row" key={index}>
-                <span className="admin-prize-num">{index + 1}</span>
-                <input
-                  className="admin-input"
-                  value={prize.title}
-                  onChange={(event) =>
-                    setGwPrizes((cur) =>
-                      cur.map((item, i) =>
-                        i === index ? { ...item, title: event.target.value } : item,
-                      ),
-                    )
+          <label className="admin-field-label">
+            <span>Сколько победителей (призовых мест)</span>
+            <input
+              className="admin-input"
+              type="number"
+              min={1}
+              max={200}
+              step={1}
+              value={gwPlaces}
+              onChange={(event) => setGwPlaces(event.target.value)}
+              inputMode="numeric"
+              disabled={giveawayBusy}
+            />
+          </label>
+
+          <div className="admin-gift-picker">
+            <div className="admin-gift-head">
+              <span className="admin-gift-summary">
+                NFT-подарки в списке: {gwGiftIds.length}
+                {gwGifts ? ` из ${gwGifts.length}` : ""}
+              </span>
+              <div className="admin-giveaway-actions">
+                <button
+                  type="button"
+                  className="btn outline small"
+                  onClick={() =>
+                    setGwGiftIds((gwGifts ?? []).map((gift) => gift.id))
                   }
-                  placeholder={`Приз за ${index + 1} место`}
-                  disabled={giveawayBusy}
-                />
-                <input
-                  className="admin-input admin-prize-ton"
-                  value={prize.ton}
-                  inputMode="decimal"
-                  onChange={(event) =>
-                    setGwPrizes((cur) =>
-                      cur.map((item, i) =>
-                        i === index ? { ...item, ton: event.target.value } : item,
-                      ),
-                    )
+                  disabled={
+                    giveawayBusy || !gwGifts || gwGifts.length === 0
                   }
-                  placeholder="Сумма, TON"
-                  disabled={giveawayBusy}
-                />
-                {gwPrizes.length > 1 && (
-                  <button
-                    type="button"
-                    className="btn outline small"
-                    onClick={() =>
-                      setGwPrizes((cur) => cur.filter((_, i) => i !== index))
-                    }
-                    disabled={giveawayBusy}
-                    aria-label="Убрать приз"
-                  >
-                    ×
-                  </button>
-                )}
+                >
+                  Выбрать все
+                </button>
+                <button
+                  type="button"
+                  className="btn outline small"
+                  onClick={() => setGwGiftIds([])}
+                  disabled={giveawayBusy || gwGiftIds.length === 0}
+                >
+                  Очистить
+                </button>
               </div>
-            ))}
+            </div>
+            {gwGiftsError ? (
+              <>
+                <p className="notice bad">
+                  Не удалось загрузить NFT-подарки: {gwGiftsError}
+                </p>
+                <button
+                  type="button"
+                  className="btn outline small"
+                  onClick={() => void loadGwGifts()}
+                >
+                  Повторить
+                </button>
+              </>
+            ) : gwGifts === null ? (
+              <p className="fine">Загружаем каталог NFT-подарков…</p>
+            ) : gwGifts.length === 0 ? (
+              <p className="fine">В каталоге нет NFT-подарков.</p>
+            ) : (
+              <div className="admin-gift-list">
+                {gwGifts.map((gift) => {
+                  const checked = gwGiftIds.includes(gift.id);
+                  return (
+                    <label
+                      key={gift.id}
+                      className={`admin-gift-option${checked ? " on" : ""}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleGwGift(gift.id)}
+                        disabled={giveawayBusy}
+                      />
+                      <span className="admin-gift-art" aria-hidden="true">
+                        {gift.image_url ? (
+                          <img
+                            src={gift.image_url}
+                            alt=""
+                            loading="lazy"
+                          />
+                        ) : (
+                          "🎁"
+                        )}
+                      </span>
+                      <span className="admin-gift-name">
+                        <b>{gift.name}</b>
+                        <small>{fmt(gift.price_stars / tonRate)} TON</small>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
           <div className="admin-giveaway-actions">
-            <button
-              type="button"
-              className="btn outline small"
-              onClick={() =>
-                setGwPrizes((cur) => [...cur, { title: "", ton: "" }])
-              }
-              disabled={giveawayBusy || gwPrizes.length >= 20}
-            >
-              + Ещё приз
-            </button>
             <button
               type="button"
               className="btn primary small"
               onClick={() => void createGiveaway()}
-              disabled={giveawayBusy}
+              disabled={giveawayBusy || gwGiftIds.length === 0}
             >
               {giveawayBusy ? "…" : "Запустить розыгрыш"}
             </button>

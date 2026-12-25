@@ -9,7 +9,9 @@
 
 Все билеты начисляются только при активном розыгрыше и только после
 подписки на обязательные каналы проекта (как у бесплатного кейса).
-Победителей выбирает админ в панели; призы зачисляются на баланс.
+Победителей выбирает админ в панели. Каждый победитель получает случайный
+NFT-подарок из списка призов; подарок закрепляется в профиле без инвентаря,
+продажи и вывода.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from database import (
     GiveawayPrize,
     GiveawayTicket,
     GiveawayWinner,
+    Gift,
     User,
     WalletTransaction,
     get_session,
@@ -215,7 +218,9 @@ def _prize_dict(prize: GiveawayPrize) -> dict:
     return {
         "id": prize.id,
         "place": prize.place,
+        "gift_id": prize.gift_id,
         "title": prize.title,
+        "image_url": prize.image_url,
         "amount_stars": prize.amount_stars,
         "amount_ton": _stars_to_ton(prize.amount_stars),
     }
@@ -289,7 +294,9 @@ async def _my_tickets(session: AsyncSession, giveaway_id: int, user_id: int) -> 
 def _winner_public_dict(winner: GiveawayWinner) -> dict:
     return {
         "place": winner.place,
+        "gift_id": winner.gift_id,
         "title": winner.prize_title,
+        "image_url": winner.prize_image_url,
         "amount_stars": winner.amount_stars,
         "amount_ton": _stars_to_ton(winner.amount_stars),
         "username": winner.username,
@@ -326,6 +333,7 @@ async def _giveaway_dict(session: AsyncSession, giveaway: Giveaway) -> dict:
         "title": giveaway.title,
         "description": giveaway.description,
         "status": giveaway.status,
+        "places": giveaway.places,
         "accepting": _accepts_entries(giveaway),
         "ends_at": _iso(giveaway.ends_at),
         "created_at": _iso(giveaway.created_at),
@@ -396,6 +404,37 @@ async def giveaway_status(
     return await build_status(session, user)
 
 
+async def _user_wins(session: AsyncSession, user_id: int) -> list[dict]:
+    """NFT-подарки, закреплённые за игроком в профиле по итогам розыгрышей."""
+    rows = (
+        await session.execute(
+            select(GiveawayWinner, Giveaway.title)
+            .join(Giveaway, Giveaway.id == GiveawayWinner.giveaway_id)
+            .where(GiveawayWinner.user_id == user_id)
+            .order_by(GiveawayWinner.created_at.desc(), GiveawayWinner.id.desc())
+        )
+    ).all()
+    return [
+        {
+            **_winner_public_dict(winner),
+            "id": winner.id,
+            "giveaway_id": winner.giveaway_id,
+            "giveaway_title": title,
+            "won_at": _iso(winner.created_at),
+        }
+        for winner, title in rows
+    ]
+
+
+@router.get("/giveaway/wins")
+async def giveaway_my_wins(
+    user: User = Depends(get_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Закреплённые в профиле NFT-подарки, выигранные в розыгрышах."""
+    return {"wins": await _user_wins(session, user.id)}
+
+
 @router.post("/giveaway/join")
 @limiter.limit("10/minute")
 async def giveaway_join(
@@ -442,15 +481,17 @@ async def giveaway_join(
 
 
 class GiveawayPrizeInput(BaseModel):
-    title: str = Field(default="", max_length=120)
-    amount_stars: int = Field(ge=1, le=100_000_000)
+    gift_id: int = Field(ge=1)
 
 
 class GiveawayCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
     ends_at: datetime | None = None
-    prizes: list[GiveawayPrizeInput] = Field(min_length=1, max_length=20)
+    # Сколько победителей выбрать; по умолчанию 30.
+    places: int = Field(default=30, ge=1, le=200)
+    # Список NFT-подарков из каталога, из которого случайно выбирается приз.
+    prizes: list[GiveawayPrizeInput] = Field(min_length=1, max_length=300)
 
 
 async def _require_admin(
@@ -513,10 +554,32 @@ async def admin_create_giveaway(
             status_code=400, detail="Дата окончания должна быть в будущем"
         )
 
+    gift_ids = {item.gift_id for item in req.prizes}
+    gifts = {
+        gift.id: gift
+        for gift in (
+            await session.scalars(select(Gift).where(Gift.id.in_(gift_ids)))
+        ).all()
+    }
+    pool: list[Gift] = []
+    for item in req.prizes:
+        gift = gifts.get(item.gift_id)
+        if gift is None:
+            raise HTTPException(
+                status_code=400, detail=f"Подарок #{item.gift_id} не найден в каталоге"
+            )
+        if not gift.is_nft:
+            raise HTTPException(
+                status_code=400,
+                detail=f"«{gift.name}» не является NFT-подарком",
+            )
+        pool.append(gift)
+
     giveaway = Giveaway(
         title=title[:120],
         description=(req.description or "").strip() or None,
         status="active",
+        places=req.places,
         ends_at=ends_at,
         created_by=telegram_id,
     )
@@ -524,25 +587,26 @@ async def admin_create_giveaway(
     await session.flush()
 
     total_stars = 0
-    for place, item in enumerate(req.prizes, start=1):
-        prize_title = (item.title or "").strip() or f"{place} место"
+    for place, gift in enumerate(pool, start=1):
         session.add(
             GiveawayPrize(
                 giveaway_id=giveaway.id,
                 place=place,
-                title=prize_title[:120],
-                amount_stars=item.amount_stars,
+                gift_id=gift.id,
+                title=gift.name[:120],
+                image_url=gift.image_url,
+                amount_stars=int(gift.price_stars or 0),
             )
         )
-        total_stars += item.amount_stars
+        total_stars += int(gift.price_stars or 0)
 
     _audit(
         session,
         telegram_id,
         "giveaway_create",
         detail=(
-            f"«{title}»: призов {len(req.prizes)}, "
-            f"фонд {_stars_to_ton(total_stars):g} TON"
+            f"«{title}»: мест {req.places}, NFT в списке {len(pool)}, "
+            f"номинал {_stars_to_ton(total_stars):g} TON"
         ),
     )
     await session.commit()
@@ -558,7 +622,13 @@ async def admin_draw_giveaway(
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
 ):
-    """Завершить розыгрыш: случайно выбрать победителей по билетам."""
+    """Завершить розыгрыш: выбрать победителей по билетам и выдать NFT-подарки.
+
+    Победителей не больше, чем призовых мест (``giveaway.places``) и чем
+    уникальных участников. Каждый получает случайный подарок из списка
+    ``GiveawayPrize``; запись закрепляется за игроком в профиле. Баланс,
+    инвентарь и банк подарков не затрагиваются.
+    """
     await _require_admin(session, telegram_id, init_data)
     giveaway = await session.scalar(
         select(Giveaway).where(Giveaway.id == giveaway_id).with_for_update()
@@ -602,9 +672,8 @@ async def admin_draw_giveaway(
         raise HTTPException(status_code=400, detail="В розыгрыше нет участников")
 
     winners: list[GiveawayWinner] = []
-    for prize in prizes:
-        if not weights:
-            break
+    winners_count = min(max(1, int(giveaway.places or 1)), len(weights))
+    for place in range(1, winners_count + 1):
         total = sum(weights.values())
         roll = secrets.randbelow(total)
         chosen_id: int | None = None
@@ -619,32 +688,22 @@ async def admin_draw_giveaway(
 
         tickets_count = weights.pop(chosen_id)
         winner_user = users_by_id[chosen_id]
+        gift = secrets.choice(prizes)
         winner = GiveawayWinner(
             giveaway_id=giveaway.id,
-            prize_id=prize.id,
+            prize_id=gift.id,
+            gift_id=gift.gift_id,
             user_id=winner_user.id,
             telegram_id=winner_user.telegram_id,
             username=winner_user.username,
-            place=prize.place,
-            prize_title=prize.title,
-            amount_stars=prize.amount_stars,
+            place=place,
+            prize_title=gift.title,
+            prize_image_url=gift.image_url,
+            amount_stars=gift.amount_stars,
             tickets_count=tickets_count,
         )
         session.add(winner)
         winners.append(winner)
-
-        if prize.amount_stars > 0:
-            winner_user.balance_stars += prize.amount_stars
-            session.add(
-                WalletTransaction(
-                    user_id=winner_user.id,
-                    amount=prize.amount_stars,
-                    kind="giveaway",
-                    label=f"Розыгрыш «{giveaway.title}»: {prize.title}",
-                    reference=f"giveaway:{giveaway.id}:prize:{prize.id}",
-                    balance_after=winner_user.balance_stars,
-                )
-            )
 
     giveaway.status = "finished"
     giveaway.finished_at = _now()
@@ -652,26 +711,19 @@ async def admin_draw_giveaway(
         session,
         telegram_id,
         "giveaway_draw",
-        detail=f"«{giveaway.title}»: победителей {len(winners)}",
+        detail=(
+            f"«{giveaway.title}»: победителей {len(winners)} "
+            f"из {giveaway.places} мест"
+        ),
     )
     await session.commit()
-
-    try:
-        from wallet import _cache_invalidate
-
-        for winner in winners:
-            _cache_invalidate(winner.telegram_id)
-    except Exception as exc:  # noqa: BLE001 — кэш всего на 2 секунды
-        log.warning("giveaway cache invalidation failed: %s", exc)
 
     for winner in winners:
         await telegram_bot.notify_user(
             winner.telegram_id,
             (
                 f"🏆 Розыгрыш «{giveaway.title}»: {winner.place} место — "
-                f"{winner.prize_title}. Начислено "
-                f"+{_stars_to_ton(winner.amount_stars):g} TON "
-                f"({winner.amount_stars} ⭐) на баланс."
+                f"«{winner.prize_title}». NFT-подарок закреплён в твоём профиле."
             ),
         )
 

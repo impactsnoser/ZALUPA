@@ -1,8 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GiveawayChannel, type GiveawayStatus } from "../api";
+import { giftArtworkPath } from "../data/giftArtwork";
 import { fmt } from "../lib/format";
 import { tg } from "../telegram";
-import { Ton } from "../ui/Icons";
+
+function GiveawayArt({
+  title,
+  imageUrl,
+}: {
+  title: string;
+  imageUrl: string | null;
+}) {
+  const [failed, setFailed] = useState(false);
+  const src = imageUrl && !failed ? imageUrl : giftArtworkPath(title);
+  if (!src) return <span className="giveaway-art-fallback">🎁</span>;
+  return (
+    <img
+      className="giveaway-art-img"
+      src={src}
+      alt={title}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 function dateLabel(value: string | null): string {
   if (!value) return "";
@@ -148,19 +169,28 @@ export default function GiveawayPage({
               )}
               <span>
                 Участников: {active.participants} · билетов: {active.tickets_total}
+                {" "}· призовых мест: {active.places}
               </span>
             </div>
           </div>
 
-          <h3 className="sub-title">Призы</h3>
+          <h3 className="sub-title">
+            Призы · мест: {active.places}
+          </h3>
+          <p className="fine">
+            Каждый победитель получит случайный NFT-подарок из списка. Подарок
+            закрепляется в профиле — без инвентаря и вывода.
+          </p>
           <div className="giveaway-prizes">
             {active.prizes.map((prize) => (
-              <div className="giveaway-prize" key={prize.id}>
-                <span className="giveaway-place">{prize.place}</span>
-                <b>{prize.title}</b>
-                <strong>
-                  {fmt(prize.amount_ton)} <Ton size={15} />
-                </strong>
+              <div className="giveaway-prize gift" key={prize.id}>
+                <span className="giveaway-art">
+                  <GiveawayArt title={prize.title} imageUrl={prize.image_url} />
+                </span>
+                <span className="giveaway-prize-text">
+                  <b>{prize.title}</b>
+                  <small>NFT-подарок · {fmt(prize.amount_ton)} TON</small>
+                </span>
               </div>
             ))}
           </div>
@@ -292,16 +322,19 @@ export default function GiveawayPage({
                 {last.winners.map((winner) => (
                   <div className="giveaway-winner" key={winner.place}>
                     <span className="giveaway-place">{winner.place}</span>
+                    <span className="giveaway-winner-art">
+                      <GiveawayArt title={winner.title} imageUrl={winner.image_url} />
+                    </span>
                     <span className="giveaway-winner-text">
-                      <b>{winner.title}</b>
+                      <b>
+                        {winner.username ? `@${winner.username}` : "Игрок"} —{" "}
+                        {winner.title}
+                      </b>
                       <small>
-                        {winner.username ? `@${winner.username}` : "Игрок"} ·{" "}
-                        {winner.tickets_count} бил.
+                        {winner.tickets_count} бил. · NFT-подарок закреплён в
+                        профиле
                       </small>
                     </span>
-                    <strong>
-                      {fmt(winner.amount_ton)} <Ton size={14} />
-                    </strong>
                   </div>
                 ))}
               </div>
