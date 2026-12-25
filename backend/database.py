@@ -567,6 +567,105 @@ class CaseBattle(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Giveaway(Base):
+    """Розыгрыш внутри бота: один активный, билеты за действия игроков."""
+
+    __tablename__ = "giveaways"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # active → finished (победители выбраны) | cancelled (отменён админом)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", index=True)
+    # После ends_at билеты больше не начисляются; победителей выбирает админ.
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class GiveawayPrize(Base):
+    """Призовое место розыгрыша: зачисляется звёздами на баланс победителя."""
+
+    __tablename__ = "giveaway_prizes"
+    __table_args__ = (
+        UniqueConstraint("giveaway_id", "place", name="uq_giveaway_prize_place"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    giveaway_id: Mapped[int] = mapped_column(
+        ForeignKey("giveaways.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    place: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    amount_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class GiveawayTicket(Base):
+    """Один билет участника розыгрыша.
+
+    kind: participation (кнопка «Участвовать»), friend (первое действие
+    приглашённого друга), deposit (пополнение от 3 TON в эквиваленте).
+    reference — id источника, чтобы одно действие не дало два билета.
+    """
+
+    __tablename__ = "giveaway_tickets"
+    __table_args__ = (
+        UniqueConstraint(
+            "giveaway_id", "user_id", "kind", "reference",
+            name="uq_giveaway_ticket_source",
+        ),
+        Index("ix_giveaway_tickets_giveaway_user", "giveaway_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    giveaway_id: Mapped[int] = mapped_column(
+        ForeignKey("giveaways.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    reference: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class GiveawayWinner(Base):
+    """Победитель розыгрыша и выданный ему приз."""
+
+    __tablename__ = "giveaway_winners"
+    __table_args__ = (
+        UniqueConstraint("giveaway_id", "prize_id", name="uq_giveaway_winner_prize"),
+        UniqueConstraint("giveaway_id", "user_id", name="uq_giveaway_winner_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    giveaway_id: Mapped[int] = mapped_column(
+        ForeignKey("giveaways.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    prize_id: Mapped[int] = mapped_column(
+        ForeignKey("giveaway_prizes.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    username: Mapped[str | None] = mapped_column(String, nullable=True)
+    place: Mapped[int] = mapped_column(Integer, nullable=False)
+    prize_title: Mapped[str] = mapped_column(String(120), nullable=False)
+    amount_stars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tickets_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 SEED_GIFTS = [
     # name, price_stars, image_url, is_nft
     ("Мишка", 15, "/prizes/classic-bear.png", False),

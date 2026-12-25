@@ -46,7 +46,14 @@ from database import (
     init_db,
     seed_db,
 )
-from telegram_auth import get_init_data, verify_telegram_id, get_user
+from telegram_auth import (
+    generate_ref_code,
+    get_init_data,
+    get_user,
+    resolve_referrer,
+    start_param_from_init_data,
+    verify_telegram_id,
+)
 import telegram_bot
 import gift_vault
 import gift_userbot
@@ -55,6 +62,7 @@ import live_feed
 import daily_digest
 from admin import router as admin_router
 from games import router as games_router, start_rocket_ticker, stop_rocket_ticker
+from giveaway import router as giveaway_router
 from wallet import _add_transaction, _user_by_telegram_id, configure_webhook, router as wallet_router, stars_to_ton, _cache_invalidate
 
 MARGIN_COEF = 0.92          # маржа 8%
@@ -135,6 +143,7 @@ app.add_middleware(
 )
 app.include_router(wallet_router)
 app.include_router(games_router)
+app.include_router(giveaway_router)
 app.include_router(admin_router)
 app.include_router(deploy_router)
 
@@ -329,54 +338,33 @@ async def register(
     Также обрабатывает реферальный код из start_param (приглашение друга).
     """
     verify_telegram_id(req.telegram_id, init_data)
-
-    # Извлекаем start_param из init_data для реферальной системы
-    referrer_id = None
-    if init_data:
-        try:
-            pairs = parse_qs(init_data)
-            start_param = pairs.get("start_param", [None])[0]
-            if start_param:
-                # Ищем пользователя по реферальному коду
-                referrer = await session.scalar(
-                    select(User).where(User.ref_code == start_param)
-                )
-                if referrer and referrer.telegram_id != req.telegram_id:
-                    referrer_id = referrer.id
-        except Exception:
-            # Игнорируем ошибки парсинга — реферал не критичен
-            pass
+    start_param = start_param_from_init_data(init_data)
+    clean_username = (req.username or "").strip().lstrip("@") or None
 
     try:
         async with session.begin():
-            existing_id = await session.scalar(
-                select(User.id).where(User.telegram_id == req.telegram_id)
+            referrer = await resolve_referrer(session, req.telegram_id, start_param)
+            existing = await session.scalar(
+                select(User).where(User.telegram_id == req.telegram_id)
             )
-            clean_username = (req.username or "").strip().lstrip("@") or None
-            if existing_id is not None:
+            if existing is not None:
                 # Username мог появиться или смениться после регистрации —
                 # он нужен userbot'у, чтобы найти получателя подарка.
-                existing = await session.get(User, existing_id)
-                if existing is not None and clean_username != existing.username:
+                if clean_username and clean_username != existing.username:
                     existing.username = clean_username
+                if (
+                    existing.referred_by is None
+                    and referrer is not None
+                    and referrer.id != existing.id
+                ):
+                    existing.referred_by = referrer.id
                 return {"telegram_id": req.telegram_id, "created": False}
-
-            # Генерируем уникальный реферальный код
-            ref_code = None
-            for _ in range(10):
-                candidate = secrets.token_urlsafe(8)[:10]
-                exists = await session.scalar(
-                    select(User.id).where(User.ref_code == candidate)
-                )
-                if not exists:
-                    ref_code = candidate
-                    break
 
             user = User(
                 telegram_id=req.telegram_id,
                 username=clean_username,
-                ref_code=ref_code,
-                referred_by=referrer_id,
+                ref_code=await generate_ref_code(session),
+                referred_by=referrer.id if referrer is not None else None,
             )
             session.add(user)
             await session.flush()

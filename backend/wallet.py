@@ -22,6 +22,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import giveaway
 import telegram_bot
 from cases_data import CASES
 from config import (
@@ -274,6 +275,9 @@ async def _credit_payment(
         log.error("Платёж %s: пользователь %s не найден", payment.id, payment.user_id)
         return None
 
+    # Важно до записи текущего пополнения: это первое действие друга?
+    prior_activity = await giveaway.has_prior_activity(session, user.id)
+
     user.balance_stars += payment.amount_stars
     payment.status = "paid"
     payment.paid_at = datetime.now(timezone.utc)
@@ -293,6 +297,9 @@ async def _credit_payment(
         label=label,
         reference=payment.payload,
     )
+    if not prior_activity:
+        await giveaway.record_friend_activity(session, user)
+    await giveaway.record_deposit_activity(session, user, payment)
     referral_info = await _credit_referral(session, user, payment)
     _cache_invalidate(user.telegram_id)
     return {
@@ -969,16 +976,34 @@ def _welcome_markup() -> dict | None:
 
 
 async def _send_welcome(
-    session: AsyncSession, sender_id: int, first_name: str, start_param: str = ""
+    session: AsyncSession,
+    sender_id: int,
+    first_name: str,
+    start_param: str = "",
+    username: str | None = None,
 ) -> None:
     """Приветственное письмо на /start (рефералка + приглашение в битву)."""
     referred = False
     try:
+        if start_param:
+            # /start <ref_code> приходит вебхуком до первого открытия Mini App:
+            # запоминаем пригласившего сразу, чтобы реферал не потерялся.
+            from telegram_auth import link_referral
+
+            if await link_referral(
+                session, sender_id, start_param, username=username
+            ):
+                await session.commit()
         user = await session.scalar(
             select(User).where(User.telegram_id == sender_id)
         )
         referred = bool(user and user.referred_by)
-    except Exception:  # noqa: BLE001 — приветствие не должно падать из-за БД
+    except Exception as exc:  # noqa: BLE001 — приветствие не должно падать из-за БД
+        log.warning("welcome referral link failed: %s", exc)
+        try:
+            await session.rollback()
+        except Exception:  # noqa: BLE001
+            pass
         referred = False
     await telegram_bot.send_message(
         sender_id,
@@ -1122,11 +1147,13 @@ async def telegram_webhook(
         if command_token == "/start":
             try:
                 start_parts = raw_text.split()
+                sender = message.get("from") or {}
                 await _send_welcome(
                     session,
                     sender_id,
-                    str((message.get("from") or {}).get("first_name") or ""),
+                    str(sender.get("first_name") or ""),
                     start_param=start_parts[1] if len(start_parts) > 1 else "",
+                    username=str(sender.get("username") or "") or None,
                 )
             except telegram_bot.BotApiError as exc:
                 log.warning("welcome: %s", exc)

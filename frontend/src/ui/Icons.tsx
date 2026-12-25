@@ -32,6 +32,14 @@ const nav: Record<string, ReactNode> = {
       <circle cx="18.6" cy="13" r="1.1" fill="#000" opacity=".4" />
     </>
   ),
+  giveaway: (
+    <>
+      <rect x="3" y="9" width="18" height="4" rx="1.2" />
+      <path d="M5 13h14v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" />
+      <path d="M12 9v12" stroke="#000" strokeOpacity=".35" strokeWidth="1.6" />
+      <path d="M12 9S10.4 4 7.8 4a2.5 2.5 0 0 0 0 5H12zM12 9s1.6-5 4.2-5a2.5 2.5 0 0 1 0 5H12z" />
+    </>
+  ),
   friends: (
     <>
       <circle cx="9" cy="8" r="3.6" />

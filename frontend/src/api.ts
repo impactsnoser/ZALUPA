@@ -227,6 +227,60 @@ export interface WithdrawalsResponse {
   withdrawals: WithdrawalInfo[];
 }
 
+export interface GiveawayPrize {
+  id: number;
+  place: number;
+  title: string;
+  amount_stars: number;
+  amount_ton: number;
+}
+
+export interface GiveawayWinner {
+  place: number;
+  title: string;
+  amount_stars: number;
+  amount_ton: number;
+  username: string | null;
+  tickets_count: number;
+  user_id?: number;
+  telegram_id?: number;
+}
+
+export interface GiveawayInfo {
+  id: number;
+  title: string;
+  description: string | null;
+  status: "active" | "finished" | "cancelled";
+  accepting: boolean;
+  ends_at: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+  prizes: GiveawayPrize[];
+  participants: number;
+  tickets_total: number;
+  tickets: { participation: number; friend: number; deposit: number };
+  winners?: GiveawayWinner[];
+}
+
+export interface GiveawayChannel {
+  username: string;
+  url: string;
+  subscribed: boolean;
+}
+
+export interface GiveawayMyTickets {
+  joined: boolean;
+  tickets: { participation: number; friend: number; deposit: number; total: number };
+}
+
+export interface GiveawayStatus {
+  active: GiveawayInfo | null;
+  last: GiveawayInfo | null;
+  me: GiveawayMyTickets;
+  channels: GiveawayChannel[];
+  all_subscribed: boolean;
+}
+
 export interface AdminPromo {
   code: string;
   amount_stars: number;
@@ -632,6 +686,40 @@ export const api = {
   getGifts: () => request<Gift[]>("/api/gifts"),
   getCases: () => request<CaseDef[]>("/api/cases"),
   getWallet: (telegramId: number) => request<Wallet>(`/api/wallet/${telegramId}`),
+  getGiveawayStatus: (telegramId: number) =>
+    request<GiveawayStatus>(`/api/giveaway/status?telegram_id=${telegramId}`),
+  joinGiveaway: (telegramId: number) =>
+    request<{ ok: boolean; already_joined: boolean } & GiveawayStatus>(
+      `/api/giveaway/join?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
+  adminGiveaways: (telegramId: number) =>
+    request<{ giveaways: GiveawayInfo[] }>(
+      `/api/admin/giveaways?telegram_id=${telegramId}`,
+    ),
+  createGiveaway: (
+    telegramId: number,
+    payload: {
+      title: string;
+      description?: string | null;
+      ends_at?: string | null;
+      prizes: { title: string; amount_stars: number }[];
+    },
+  ) =>
+    request<{ ok: boolean; giveaway: GiveawayInfo }>(
+      `/api/admin/giveaways?telegram_id=${telegramId}`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  drawGiveaway: (telegramId: number, giveawayId: number) =>
+    request<{ ok: boolean; giveaway: GiveawayInfo }>(
+      `/api/admin/giveaways/${giveawayId}/draw?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
+  cancelGiveaway: (telegramId: number, giveawayId: number) =>
+    request<{ ok: boolean; giveaway: GiveawayInfo }>(
+      `/api/admin/giveaways/${giveawayId}/cancel?telegram_id=${telegramId}`,
+      { method: "POST" },
+    ),
   referralStats: (telegramId: number) =>
     request<ReferralStats>(`/api/referrals/${telegramId}`),
   activatePromo: (telegramId: number, code: string) =>

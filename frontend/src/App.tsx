@@ -6,6 +6,7 @@ import { getTelegramId, tg } from "./telegram";
 import { Glyph, NavIcon, Ton } from "./ui/Icons";
 import CasesPage from "./pages/CasesPage";
 import GamesPage from "./pages/GamesPage";
+import GiveawayPage from "./pages/GiveawayPage";
 import FriendsPage from "./pages/FriendsPage";
 import ProfilePage from "./pages/ProfilePage";
 import type { Transaction } from "./modals/InfoModal";
@@ -25,17 +26,23 @@ const RocketGame = lazy(() => import("./games/RocketGame"));
 const MinesGame = lazy(() => import("./games/MinesGame"));
 const CaseBattleGame = lazy(() => import("./games/CaseBattleGame"));
 
-type Tab = "cases" | "games" | "friends" | "profile";
+type Tab = "cases" | "games" | "giveaway" | "friends" | "profile";
 
 function initialTab(): Tab {
   const requested = new URLSearchParams(window.location.search).get("tab");
-  return requested === "games" || requested === "friends" || requested === "profile" ? requested : "cases";
+  return requested === "games" ||
+    requested === "giveaway" ||
+    requested === "friends" ||
+    requested === "profile"
+    ? requested
+    : "cases";
 }
 
 const DEFAULT_REF_LINK = "https://t.me/PresentKleinbot?start=8472";
 const TABS: { id: Tab; label: string }[] = [
   { id: "cases", label: "Кейсы" },
   { id: "games", label: "Игры" },
+  { id: "giveaway", label: "Розыгрыш" },
   { id: "friends", label: "Друзья" },
   { id: "profile", label: "Профиль" },
 ];
@@ -266,6 +273,13 @@ export default function App() {
       <main>
         {tab === "cases" && <CasesPage cases={cases} onOpen={setCaseId} />}
         {tab === "games" && <GamesPage onPlay={setGame} />}
+        {tab === "giveaway" && (
+          <GiveawayPage
+            telegramId={getTelegramId()}
+            onDeposit={() => setDepositOpen(true)}
+            onFriends={() => go("friends")}
+          />
+        )}
         {tab === "friends" && (
     <FriendsPage link={link} telegramId={getTelegramId()} onCopy={copyLink} onInvite={invite} />
   )}

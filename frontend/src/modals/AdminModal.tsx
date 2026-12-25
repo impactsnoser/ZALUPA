@@ -5,6 +5,7 @@ import {
   type AdminCaseSetting,
   type AdminPromo,
   type AdminUser,
+  type GiveawayInfo,
   type RtpReport,
   type VaultStatus,
 } from "../api";
@@ -35,7 +36,16 @@ const ACTION_LABELS: Record<string, string> = {
   vault_reconcile: "Сверка банка",
   promo_create: "Создал промокод",
   promo_delete: "Удалил промокод",
+  giveaway_create: "Создал розыгрыш",
+  giveaway_draw: "Провёл розыгрыш",
+  giveaway_cancel: "Отменил розыгрыш",
   reset_users: "Сброс данных игроков",
+};
+
+const GIVEAWAY_STATUS_LABELS: Record<GiveawayInfo["status"], string> = {
+  active: "активен",
+  finished: "завершён",
+  cancelled: "отменён",
 };
 
 function actionTime(value: string | null) {
@@ -85,6 +95,15 @@ export default function AdminModal({
   const [rtp, setRtp] = useState<RtpReport | null>(null);
   const [rtpBusy, setRtpBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const [giveaways, setGiveaways] = useState<GiveawayInfo[] | null>(null);
+  const [giveawaysError, setGiveawaysError] = useState("");
+  const [giveawayBusy, setGiveawayBusy] = useState(false);
+  const [gwTitle, setGwTitle] = useState("");
+  const [gwDescription, setGwDescription] = useState("");
+  const [gwEndsAt, setGwEndsAt] = useState("");
+  const [gwPrizes, setGwPrizes] = useState<{ title: string; ton: string }[]>([
+    { title: "1 место", ton: "" },
+  ]);
   const tonRate = starsPerTon ?? 100;
 
   const load = useCallback(async () => {
@@ -145,6 +164,23 @@ export default function AdminModal({
   useEffect(() => {
     void loadPromos();
   }, [loadPromos]);
+
+  const loadGiveaways = useCallback(async () => {
+    try {
+      const result = await api.adminGiveaways(telegramId);
+      setGiveaways(result.giveaways);
+      setGiveawaysError("");
+    } catch (err) {
+      setGiveaways(null);
+      setGiveawaysError(
+        err instanceof Error ? err.message : "Не удалось загрузить розыгрыши",
+      );
+    }
+  }, [telegramId]);
+
+  useEffect(() => {
+    void loadGiveaways();
+  }, [loadGiveaways]);
 
   async function loadRtp(days: number) {
     setRtpBusy(true);
@@ -234,10 +270,127 @@ export default function AdminModal({
       void load();
       void loadVault();
       void loadPromos();
+      void loadGiveaways();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось сбросить данные");
     } finally {
       setResetBusy(false);
+    }
+  }
+
+  async function createGiveaway() {
+    const title = gwTitle.trim();
+    if (!title) {
+      setError("Введите название розыгрыша");
+      return;
+    }
+    const prizes: { title: string; amount_stars: number }[] = [];
+    for (let index = 0; index < gwPrizes.length; index += 1) {
+      const item = gwPrizes[index];
+      const ton = Number(item.ton.replace(",", "."));
+      if (!Number.isFinite(ton) || ton <= 0) {
+        setError(`Приз №${index + 1}: введите сумму в TON больше 0`);
+        return;
+      }
+      prizes.push({
+        title: item.title.trim() || `${index + 1} место`,
+        amount_stars: Math.round(ton * tonRate),
+      });
+    }
+    let endsAt: string | null = null;
+    if (gwEndsAt.trim()) {
+      const date = new Date(gwEndsAt);
+      if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
+        setError("Дата окончания должна быть в будущем");
+        return;
+      }
+      endsAt = date.toISOString();
+    }
+    setGiveawayBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.createGiveaway(telegramId, {
+        title,
+        description: gwDescription.trim() || null,
+        ends_at: endsAt,
+        prizes,
+      });
+      setNote(
+        `Розыгрыш «${result.giveaway.title}» запущен: призовых мест — ${result.giveaway.prizes.length}`,
+      );
+      setGwTitle("");
+      setGwDescription("");
+      setGwEndsAt("");
+      setGwPrizes([{ title: "", ton: "" }]);
+      void loadGiveaways();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать розыгрыш");
+    } finally {
+      setGiveawayBusy(false);
+    }
+  }
+
+  async function drawGiveaway(row: GiveawayInfo) {
+    if (
+      !window.confirm(
+        `Завершить розыгрыш «${row.title}» и выбрать победителей? Призы сразу зачислятся на баланс победителей.`,
+      )
+    ) {
+      return;
+    }
+    setGiveawayBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.drawGiveaway(telegramId, row.id);
+      const winners = result.giveaway.winners ?? [];
+      setGiveaways((cur) =>
+        cur
+          ? cur.map((item) =>
+              item.id === result.giveaway.id ? result.giveaway : item,
+            )
+          : cur,
+      );
+      setNote(
+        `Розыгрыш «${row.title}» завершён. Победителей: ${winners.length}` +
+          (winners.length > 0
+            ? ` (${winners
+                .map((winner) => `${winner.place}. ${winner.username ? `@${winner.username}` : "игрок"}`)
+                .join(", ")})`
+            : ""),
+      );
+      onChanged();
+      void loadGiveaways();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось провести розыгрыш");
+    } finally {
+      setGiveawayBusy(false);
+    }
+  }
+
+  async function cancelGiveaway(row: GiveawayInfo) {
+    if (!window.confirm(`Отменить розыгрыш «${row.title}» без выбора победителей?`)) {
+      return;
+    }
+    setGiveawayBusy(true);
+    setError("");
+    setNote("");
+    try {
+      const result = await api.cancelGiveaway(telegramId, row.id);
+      setGiveaways((cur) =>
+        cur
+          ? cur.map((item) =>
+              item.id === result.giveaway.id ? result.giveaway : item,
+            )
+          : cur,
+      );
+      setNote(`Розыгрыш «${row.title}» отменён`);
+      void loadGiveaways();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось отменить розыгрыш");
+    } finally {
+      setGiveawayBusy(false);
     }
   }
 
@@ -653,6 +806,208 @@ export default function AdminModal({
             </div>
           ))
         )}
+      </section>
+
+      <section className="admin-block">
+        <h3 className="admin-title">Розыгрыш</h3>
+        <p className="fine">
+          Один активный розыгрыш за раз. Билеты: 1 за кнопку «Участвовать»,
+          +1 пригласившему за первое действие друга (кейс или пополнение),
+          +1 за каждое пополнение от 3 TON в эквиваленте (TON или Stars).
+          Билеты начисляются только после подписки на обязательные каналы
+          проекта. Активные билеты принимаются до указанной даты; победителей
+          выбирает админ кнопкой «Разыграть» — призы сразу зачисляются на
+          баланс, при количестве участников меньше числа призов часть призов
+          останется неразыгранной.
+        </p>
+
+        {giveawaysError ? (
+          <>
+            <p className="notice bad">Не удалось загрузить розыгрыши: {giveawaysError}</p>
+            <button className="btn wide" onClick={() => void loadGiveaways()}>
+              Повторить
+            </button>
+          </>
+        ) : giveaways === null ? (
+          <p className="fine">Загружаем розыгрыши…</p>
+        ) : giveaways.length === 0 ? (
+          <p className="fine">Розыгрышей ещё не было.</p>
+        ) : (
+          <div className="admin-users">
+            {giveaways.map((row) => (
+              <div className="admin-user" key={row.id}>
+                <div className="admin-user-head">
+                  <b>{row.title}</b>
+                  <span className="admin-tag">
+                    {GIVEAWAY_STATUS_LABELS[row.status] ?? row.status}
+                  </span>
+                </div>
+                <div className="admin-row">
+                  <span className="admin-label">Билеты</span>
+                  <span>
+                    участников {row.participants} · всего {row.tickets_total}
+                    {" "}(участие {row.tickets.participation}, друзья{" "}
+                    {row.tickets.friend}, пополнения {row.tickets.deposit})
+                  </span>
+                </div>
+                <div className="admin-row">
+                  <span className="admin-label">Призы</span>
+                  <span>
+                    {row.prizes
+                      .map(
+                        (prize) =>
+                          `${prize.place}. ${prize.title} — ${fmt(prize.amount_ton)} TON`,
+                      )
+                      .join("; ")}
+                  </span>
+                </div>
+                {row.ends_at && (
+                  <div className="admin-row">
+                    <span className="admin-label">До</span>
+                    <span>{actionTime(row.ends_at)}</span>
+                  </div>
+                )}
+                {row.finished_at && (
+                  <div className="admin-row">
+                    <span className="admin-label">Финиш</span>
+                    <span>{actionTime(row.finished_at)}</span>
+                  </div>
+                )}
+                {row.winners && row.winners.length > 0 && (
+                  <div className="admin-row">
+                    <span className="admin-label">Победители</span>
+                    <span>
+                      {row.winners
+                        .map(
+                          (winner) =>
+                            `${winner.place}. ${
+                              winner.username ? `@${winner.username}` : "игрок"
+                            } — ${winner.title} (${fmt(winner.amount_ton)} TON)`,
+                        )
+                        .join("; ")}
+                    </span>
+                  </div>
+                )}
+                {row.status === "active" && (
+                  <div className="admin-giveaway-actions">
+                    <button
+                      type="button"
+                      className="btn primary small"
+                      onClick={() => void drawGiveaway(row)}
+                      disabled={giveawayBusy || row.tickets_total === 0}
+                    >
+                      {giveawayBusy ? "…" : "Разыграть"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn danger small"
+                      onClick={() => void cancelGiveaway(row)}
+                      disabled={giveawayBusy}
+                    >
+                      Отменить
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <h4 className="admin-subtitle">Новый розыгрыш</h4>
+        <div className="admin-giveaway-form">
+          <input
+            className="admin-input"
+            value={gwTitle}
+            onChange={(event) => setGwTitle(event.target.value)}
+            placeholder="Название (напр. «Розыгрыш недели»)"
+            disabled={giveawayBusy}
+          />
+          <textarea
+            className="admin-input admin-textarea"
+            value={gwDescription}
+            onChange={(event) => setGwDescription(event.target.value)}
+            placeholder="Описание (необязательно)"
+            disabled={giveawayBusy}
+          />
+          <label className="admin-field-label">
+            <span>Приём билетов до (необязательно)</span>
+            <input
+              className="admin-input"
+              type="datetime-local"
+              value={gwEndsAt}
+              onChange={(event) => setGwEndsAt(event.target.value)}
+              disabled={giveawayBusy}
+            />
+          </label>
+
+          <div className="admin-prizes-editor">
+            {gwPrizes.map((prize, index) => (
+              <div className="admin-prize-row" key={index}>
+                <span className="admin-prize-num">{index + 1}</span>
+                <input
+                  className="admin-input"
+                  value={prize.title}
+                  onChange={(event) =>
+                    setGwPrizes((cur) =>
+                      cur.map((item, i) =>
+                        i === index ? { ...item, title: event.target.value } : item,
+                      ),
+                    )
+                  }
+                  placeholder={`Приз за ${index + 1} место`}
+                  disabled={giveawayBusy}
+                />
+                <input
+                  className="admin-input admin-prize-ton"
+                  value={prize.ton}
+                  inputMode="decimal"
+                  onChange={(event) =>
+                    setGwPrizes((cur) =>
+                      cur.map((item, i) =>
+                        i === index ? { ...item, ton: event.target.value } : item,
+                      ),
+                    )
+                  }
+                  placeholder="Сумма, TON"
+                  disabled={giveawayBusy}
+                />
+                {gwPrizes.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn outline small"
+                    onClick={() =>
+                      setGwPrizes((cur) => cur.filter((_, i) => i !== index))
+                    }
+                    disabled={giveawayBusy}
+                    aria-label="Убрать приз"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="admin-giveaway-actions">
+            <button
+              type="button"
+              className="btn outline small"
+              onClick={() =>
+                setGwPrizes((cur) => [...cur, { title: "", ton: "" }])
+              }
+              disabled={giveawayBusy || gwPrizes.length >= 20}
+            >
+              + Ещё приз
+            </button>
+            <button
+              type="button"
+              className="btn primary small"
+              onClick={() => void createGiveaway()}
+              disabled={giveawayBusy}
+            >
+              {giveawayBusy ? "…" : "Запустить розыгрыш"}
+            </button>
+          </div>
+        </div>
       </section>
 
       <section className="admin-block">

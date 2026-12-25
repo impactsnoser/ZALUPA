@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, parse_qsl
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import User, get_session
@@ -39,6 +40,88 @@ def get_init_data(
 ) -> str | None:
     """Достаёт подписанные данные Telegram из заголовка запроса."""
     return x_telegram_init_data
+
+
+def start_param_from_init_data(init_data: str | None) -> str | None:
+    """Достаёт start_param из initData (реф-код или payload диплинка)."""
+    if not init_data:
+        return None
+    try:
+        value = dict(parse_qsl(init_data, keep_blank_values=True)).get("start_param")
+    except Exception:  # noqa: BLE001 — битый initData не должен ломать запрос
+        return None
+    value = (value or "").strip()
+    return value or None
+
+
+async def generate_ref_code(session: AsyncSession) -> str | None:
+    """Уникальный реферальный код для нового пользователя."""
+    for _ in range(10):
+        candidate = secrets.token_urlsafe(8)[:10]
+        exists = await session.scalar(
+            select(User.id).where(User.ref_code == candidate)
+        )
+        if not exists:
+            return candidate
+    return None
+
+
+async def resolve_referrer(
+    session: AsyncSession, telegram_id: int, start_param: str | None
+) -> User | None:
+    """Ищет пригласившего по реф-коду; самореферал запрещён."""
+    code = (start_param or "").strip()
+    if not code:
+        return None
+    referrer = await session.scalar(select(User).where(User.ref_code == code))
+    if referrer is None or int(referrer.telegram_id) == int(telegram_id):
+        return None
+    return referrer
+
+
+async def link_referral(
+    session: AsyncSession,
+    telegram_id: int,
+    start_param: str | None,
+    *,
+    username: str | None = None,
+) -> bool:
+    """Привязывает игрока к пригласившему по реф-коду.
+
+    Создаёт пользователя, если его ещё нет (например, сразу после /start
+    с реф-кодом, до первого открытия Mini App). Уже привязанного игрока
+    не переписывает. Коммит — на вызывающем коде.
+    """
+    referrer = await resolve_referrer(session, telegram_id, start_param)
+    if referrer is None:
+        return False
+    clean_username = (username or "").strip().lstrip("@") or None
+    user = await session.scalar(select(User).where(User.telegram_id == telegram_id))
+    if user is None:
+        user = User(
+            telegram_id=telegram_id,
+            username=clean_username,
+            ref_code=await generate_ref_code(session),
+            referred_by=referrer.id,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            user = await session.scalar(
+                select(User).where(User.telegram_id == telegram_id)
+            )
+            if user is None or user.referred_by is not None:
+                return False
+            user.referred_by = referrer.id
+            await session.flush()
+        return True
+    if user.referred_by is not None or user.id == referrer.id:
+        return False
+    user.referred_by = referrer.id
+    await session.flush()
+    return True
 
 
 def _validate_signature(init_data: str) -> dict:
@@ -228,32 +311,26 @@ async def get_user(
         raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
 
     verified_id = verify_telegram_id(telegram_id, init_data)
-    
+    clean_username = None
+    if init_data:
+        try:
+            pairs = parse_qsl(init_data, keep_blank_values=True)
+            user_data = json.loads(dict(pairs).get("user", "{}"))
+            clean_username = (user_data.get("username") or "").strip().lstrip("@") or None
+        except Exception:
+            pass
+    referrer = await resolve_referrer(
+        session, verified_id, start_param_from_init_data(init_data)
+    )
+
     user = await session.scalar(select(User).where(User.telegram_id == verified_id))
     if user is None:
         # Авто-регистрация: создаём пользователя с реф-кодом
-        clean_username = None
-        if init_data:
-            try:
-                pairs = parse_qsl(init_data, keep_blank_values=True)
-                user_data = json.loads(dict(pairs).get("user", "{}"))
-                clean_username = (user_data.get("username") or "").strip().lstrip("@") or None
-            except Exception:
-                pass
-        for _ in range(10):
-            candidate = secrets.token_urlsafe(8)[:10]
-            exists = await session.scalar(
-                select(User.id).where(User.ref_code == candidate)
-            )
-            if not exists:
-                ref_code = candidate
-                break
-        else:
-            ref_code = None
         user = User(
             telegram_id=verified_id,
             username=clean_username,
-            ref_code=ref_code,
+            ref_code=await generate_ref_code(session),
+            referred_by=referrer.id if referrer is not None else None,
         )
         session.add(user)
         try:
@@ -263,17 +340,16 @@ async def get_user(
             user = await session.scalar(select(User).where(User.telegram_id == verified_id))
             if user is None:
                 raise HTTPException(status_code=500, detail="Не удалось создать пользователя")
-    
-    # Обновляем username если он пришёл в init_data и изменился
-    if init_data:
-        try:
-            pairs = parse_qsl(init_data, keep_blank_values=True)
-            user_data = json.loads(dict(pairs).get("user", "{}"))
-            clean_username = (user_data.get("username") or "").strip().lstrip("@") or None
-            if clean_username and clean_username != user.username:
-                user.username = clean_username
-        except Exception:
-            pass
+
+    # Обновляем username и привязываем реферала, если их ещё не было
+    if clean_username and clean_username != user.username:
+        user.username = clean_username
+    if (
+        user.referred_by is None
+        and referrer is not None
+        and referrer.id != user.id
+    ):
+        user.referred_by = referrer.id
 
     await session.commit()
     return user

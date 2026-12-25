@@ -27,6 +27,7 @@ from config import (
     REQUIRED_SUBSCRIPTION_CHANNELS,
 )
 import getgems_prices
+import giveaway
 import live_feed
 import telegram_bot
 from craft_data import (
@@ -250,6 +251,7 @@ async def open_case(
 
     # Сессия уже в транзакции от get_session dependency
     user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
+    prior_activity = await giveaway.has_prior_activity(session, user.id)
 
     # Бесплатный кейс требует подписки на все каналы проекта.
     if is_free:
@@ -355,6 +357,9 @@ async def open_case(
             )
         )
 
+    if not prior_activity:
+        await giveaway.record_friend_activity(session, user)
+
     await session.commit()
 
     return {
@@ -403,6 +408,7 @@ async def open_cases_many(
     user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
     if user.balance_stars < total_bet_stars:
         raise HTTPException(status_code=400, detail="Недостаточно средств")
+    prior_activity = await giveaway.has_prior_activity(session, user.id)
 
     # Цены призов — актуальные floor из каталога (веса не меняются).
     case = await _with_live_prices(session, case)
@@ -470,6 +476,9 @@ async def open_cases_many(
                 "inventory_id": inventory_item.id if inventory_item else None,
             }
         )
+
+    if not prior_activity:
+        await giveaway.record_friend_activity(session, user)
 
     await session.commit()
     return {
