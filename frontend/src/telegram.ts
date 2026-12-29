@@ -21,7 +21,12 @@ declare global {
 
 export const tg = window.Telegram?.WebApp;
 
-const DEBUG_ID = Number(import.meta.env.VITE_DEBUG_TELEGRAM_ID ?? 123456789);
+// Отладочный ID допустим только в dev-сборке и только при явной настройке.
+// В продакшене вне Telegram возвращаем 0: бэкенд отклонит запрос без подписи.
+const DEBUG_ID =
+  import.meta.env.DEV && import.meta.env.VITE_DEBUG_TELEGRAM_ID
+    ? Number(import.meta.env.VITE_DEBUG_TELEGRAM_ID)
+    : 0;
 
 export function initTelegram(): void {
   if (!tg) return;
@@ -31,7 +36,9 @@ export function initTelegram(): void {
   tg.setBackgroundColor?.("#050507");
 }
 
-/** В Telegram берём реальный id, в обычном браузере — тестовый. */
+/** В Telegram берём реальный id; вне Telegram — 0 (или dev- ID при явной настройке). */
 export function getTelegramId(): number {
-  return tg?.initDataUnsafe?.user?.id ?? DEBUG_ID;
+  const id = Number(tg?.initDataUnsafe?.user?.id);
+  if (Number.isInteger(id) && id > 0) return id;
+  return Number.isInteger(DEBUG_ID) && DEBUG_ID > 0 ? DEBUG_ID : 0;
 }

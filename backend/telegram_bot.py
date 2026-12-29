@@ -39,7 +39,8 @@ async def _call(method: str, payload: dict) -> dict:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.post(url, json=payload)
     except httpx.HTTPError as exc:
-        log.error("Telegram Bot API %s: сеть недоступна: %s", method, exc)
+        # Не логируем текст исключения: в URL запроса есть токен бота.
+        log.error("Telegram Bot API %s: сеть недоступна (%s)", method, type(exc).__name__)
         raise BotApiError(
             "Telegram недоступен. Проверьте статус подарка перед повторной попыткой.",
             uncertain=True,

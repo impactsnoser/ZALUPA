@@ -12,7 +12,6 @@
 import type { CaseDef, Prize } from "./data/cases";
 import { tg } from "./telegram";
 
-const DEFAULT_API_URL = "http://localhost:8000";
 const REQUEST_TIMEOUT_MS = 20_000;
 const RETRY_DELAY_MS = 2_000;
 
@@ -23,26 +22,31 @@ declare global {
   }
 }
 
-function resolveApiUrl(): string {
-  // Telegram WebViews on some devices fail cross-origin fetches to the API
-  // even when preflight/CORS are valid. Railway frontend proxies /api to the
-  // backend, so use that same origin in the Mini App.
-  if (
-    typeof window !== "undefined" &&
-    window.location.hostname === "sublime-dream-production-94c24379.up.railway.app"
-  ) {
+function parseApiUrl(raw: string | undefined): string {
+  const value = (raw || "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (parsed.username || parsed.password) return "";
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  } catch {
     return "";
   }
+}
+
+function resolveApiUrl(): string {
+  // Telegram WebViews on some devices fail cross-origin fetches to the API
+  // even when preflight/CORS are valid. Production serves /api through the
+  // same-origin proxy in serve.mjs, so an empty base URL is the safe default.
   const fromWindow = typeof window !== "undefined" ? window.__PRESENTKLEIN_API_URL__ : undefined;
-  const raw = (fromWindow || import.meta.env.VITE_API_URL || "").trim();
-  if (raw) return raw.replace(/\/+$/, "");
-  return DEFAULT_API_URL;
+  const configured = parseApiUrl(fromWindow || import.meta.env.VITE_API_URL);
+  if (configured) return configured;
+  if (import.meta.env.DEV) return "http://127.0.0.1:8000";
+  return "";
 }
 
 export const API_URL = resolveApiUrl();
-
-/** true, если адрес взят по умолчанию (на Railway это почти всегда ошибка конфигурации). */
-export const IS_FALLBACK_API_URL = API_URL === DEFAULT_API_URL;
 
 /** Должен совпадать с MARGIN_COEF на бэкенде (только для предпросмотра шанса). */
 export const MARGIN = 0.92;

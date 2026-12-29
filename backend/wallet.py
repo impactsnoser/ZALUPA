@@ -65,21 +65,10 @@ limiter = Limiter(key_func=get_remote_address)
 
 WEBHOOK_PATH = "/telegram/webhook"
 
-# Простой кэш кошелька: user_id -> (wallet_dict, timestamp)
-# TTL 2 секунды — сглаживает повторные запросы при рендере UI
+# Кэш кошелька отключён: баланс и история должны читаться из БД, чтобы
+# ответ не содержал устаревшие данные и чужие снимки после смены сессии.
 _wallet_cache: dict[int, tuple[dict, float]] = {}
-_WALLET_CACHE_TTL = 2.0
-
-
-def _cache_get(user_id: int) -> dict | None:
-    entry = _wallet_cache.get(user_id)
-    if entry and time.time() - entry[1] < _WALLET_CACHE_TTL:
-        return entry[0]
-    return None
-
-
-def _cache_set(user_id: int, wallet: dict) -> None:
-    _wallet_cache[user_id] = (wallet, time.time())
+_WALLET_CACHE_TTL = 0.0
 
 
 def _require_admin(user: User) -> None:
@@ -95,6 +84,14 @@ def _require_admin(user: User) -> None:
 
 def _cache_invalidate(user_id: int) -> None:
     _wallet_cache.pop(user_id, None)
+
+
+def _cache_get(user_id: int) -> dict | None:
+    return None
+
+
+def _cache_set(user_id: int, wallet: dict) -> None:
+    return None
 
 
 def _cache_clear_all() -> None:
@@ -344,16 +341,44 @@ def _message_comment(message: dict) -> str:
     return ""
 
 
+async def _ensure_same_user(user: User, telegram_id: int) -> None:
+    """Тело запроса не должно подменять владельца сессии."""
+    try:
+        requested = int(telegram_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+    if requested != int(user.telegram_id):
+        raise HTTPException(
+            status_code=403, detail="telegram_id не совпадает с авторизованным пользователем"
+        )
+
+
+def _validate_invoice_link(link: str | None) -> str:
+    value = (link or "").strip()
+    allowed_prefixes = ("https://t.me/", "https://telegram.me/")
+    if (
+        len(value) > 2048
+        or not value.startswith(allowed_prefixes)
+        or any(ch.isspace() or ord(ch) < 0x20 for ch in value)
+    ):
+        raise HTTPException(status_code=502, detail="Некорректная ссылка на оплату")
+    return value
+
+
 async def _find_ton_transfer(
     address: str, comment: str, min_nano: int, created_ts: int
 ) -> dict | None:
     params: dict = {"address": address, "limit": 50}
+    headers = {"Accept": "application/json"}
+    # Ключ передаём только в заголовке: query-параметры попадают в логи.
     if TONCENTER_API_KEY:
-        params["api_key"] = TONCENTER_API_KEY
+        headers["X-API-Key"] = TONCENTER_API_KEY
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.get(f"{TONCENTER_BASE}/getTransactions", params=params)
+            response = await client.get(
+                f"{TONCENTER_BASE}/getTransactions", params=params, headers=headers
+            )
             payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         log.error("toncenter: %s", exc)
@@ -399,7 +424,9 @@ async def _find_ton_transfer(
 
 
 @router.get("/wallet/{telegram_id}")
+@limiter.limit("120/minute")
 async def get_wallet(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -510,6 +537,7 @@ async def spend(
     session: AsyncSession = Depends(get_session),
 ):
     """Ручное списание с баланса. Только для админов."""
+    _ensure_same_user(user, req.telegram_id)
 
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
@@ -541,6 +569,7 @@ async def credit(
     session: AsyncSession = Depends(get_session),
 ):
     """Ручное начисление баланса. Только для админов."""
+    _ensure_same_user(user, req.telegram_id)
 
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
@@ -562,7 +591,9 @@ async def credit(
 
 
 @router.get("/referrals/{telegram_id}")
+@limiter.limit("60/minute")
 async def referral_stats(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -616,6 +647,7 @@ async def activate_promo(
     session: AsyncSession = Depends(get_session),
 ):
     """Активирует промокод: списывает одну активацию и зачисляет звёзды."""
+    _ensure_same_user(user, req.telegram_id)
     code = req.code.strip().upper()
     async with session.begin():
         promo = await session.scalar(
@@ -679,11 +711,14 @@ async def activate_promo(
 
 
 @router.post("/wallet/deposit/stars")
+@limiter.limit("10/minute")
 async def deposit_stars(
+    request: Request,
     req: StarsDepositRequest,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     if not TELEGRAM_BOT_TOKEN:
         raise HTTPException(
             status_code=503,
@@ -698,7 +733,7 @@ async def deposit_stars(
             amount_stars=req.stars,
             amount_native=req.stars,
             status="pending",
-            payload=f"stars_{req.telegram_id}_{secrets.token_hex(8)}",
+            payload=f"stars_{user.telegram_id}_{secrets.token_hex(8)}",
         )
         session.add(payment)
         await session.flush()
@@ -721,9 +756,18 @@ async def deposit_stars(
                 failed.status = "failed"
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    try:
+        safe_invoice_link = _validate_invoice_link(invoice_link)
+    except HTTPException:
+        async with session.begin():
+            failed = await session.get(Payment, payment_data["id"])
+            if failed is not None:
+                failed.status = "failed"
+        raise
+
     return {
         "payment_id": payment_data["id"],
-        "invoice_link": invoice_link,
+        "invoice_link": safe_invoice_link,
         "stars": req.stars,
         "amount_ton": stars_to_ton(req.stars),
     }
@@ -1027,8 +1071,10 @@ async def telegram_webhook(
     """
     if not TELEGRAM_BOT_TOKEN:
         raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN не настроен")
+    if not TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="Секрет вебхука не настроен")
 
-    if TELEGRAM_WEBHOOK_SECRET and not (
+    if not (
         x_telegram_bot_api_secret_token
         and hmac.compare_digest(
             x_telegram_bot_api_secret_token, TELEGRAM_WEBHOOK_SECRET
@@ -1040,6 +1086,8 @@ async def telegram_webhook(
         update = await request.json()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Некорректный JSON") from exc
+    if not isinstance(update, dict):
+        raise HTTPException(status_code=400, detail="Некорректный JSON")
 
     business_connection = update.get("business_connection")
     if isinstance(business_connection, dict):
@@ -1083,7 +1131,12 @@ async def telegram_webhook(
         payment = await session.scalar(
             select(Payment).where(Payment.payload == invoice_payload)
         )
-        ok = payment is not None and payment.status == "pending"
+        currency = pre_checkout.get("currency")
+        ok = (
+            payment is not None
+            and payment.status == "pending"
+            and (currency is None or currency == "XTR")
+        )
         try:
             await telegram_bot.answer_pre_checkout_query(
                 str(query_id),
@@ -1167,7 +1220,8 @@ async def telegram_webhook(
         total_amount = int(successful_payment.get("total_amount") or 0)
 
         if currency != "XTR":
-            log.warning("Неожиданная валюта платежа: %s", currency)
+            log.warning("Неожиданная валюта платежа: %s — платёж отклонён", currency)
+            return {"ok": True}
 
         deposit_notify: dict | None = None
         async with session.begin():
@@ -1224,6 +1278,7 @@ async def deposit_ton(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     if not TON_DEPOSIT_ADDRESS:
         raise HTTPException(
             status_code=503,
@@ -1262,6 +1317,7 @@ async def create_tonconnect_deposit(
     session: AsyncSession = Depends(get_session),
 ):
     """Create a TON transfer request for TON Connect; auth is bound to signed initData."""
+    _ensure_same_user(user, req.telegram_id)
     if not TON_DEPOSIT_ADDRESS:
         raise HTTPException(status_code=503, detail="TON_DEPOSIT_ADDRESS не настроен")
     amount_nano = int(round(req.amount * 1_000_000_000))
@@ -1297,7 +1353,9 @@ async def create_tonconnect_deposit(
 
 
 @router.get("/deposits/{deposit_id}")
+@limiter.limit("60/minute")
 async def get_tonconnect_deposit(
+    request: Request,
     deposit_id: str,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
@@ -1341,6 +1399,8 @@ async def check_ton_deposit(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
+    owner_telegram_id = int(user.telegram_id)
     payment = await session.scalar(
         select(Payment).where(
             Payment.id == req.payment_id,
@@ -1388,7 +1448,7 @@ async def check_ton_deposit(
         await session.commit()
         if deposit_notify:
             await _notify_deposit(deposit_notify)
-        user = await _user_by_telegram_id(session, req.telegram_id)
+        user = await _user_by_telegram_id(session, owner_telegram_id)
 
     return {
         "status": "paid",
@@ -1422,6 +1482,6 @@ async def configure_webhook() -> None:
     url = f"{PUBLIC_BASE_URL}/api{WEBHOOK_PATH}"
     try:
         await telegram_bot.set_webhook(url, TELEGRAM_WEBHOOK_SECRET)
-        log.info("Вебхук Telegram установлен: %s", url)
+        log.info("Вебхук Telegram установлен")
     except telegram_bot.BotApiError as exc:
         log.error("Не удалось установить вебхук Telegram: %s", exc)

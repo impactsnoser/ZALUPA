@@ -5,9 +5,10 @@
 Telegram: HMAC-SHA256 с ключом, производным от токена бота.
 
 Переменные окружения:
-- TELEGRAM_BOT_TOKEN — токен бота. Если не задан, проверка выключена (dev).
-- ALLOW_DEV_AUTH — разрешить запросы без initData. По умолчанию 1, пока нет токена,
-  и 0, если токен задан.
+- TELEGRAM_BOT_TOKEN — токен бота. В продакшене обязателен, иначе запросы
+  отклоняются (fail-closed).
+- ALLOW_DEV_AUTH — явно разрешить запросы без initData для локальной
+  разработки. По умолчанию 0. В продакшене флаг игнорируется.
 - TELEGRAM_AUTH_MAX_AGE — максимальный возраст initData в секундах (86400 = сутки).
 """
 
@@ -24,15 +25,31 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import IS_PRODUCTION
 from database import User, get_session
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-ALLOW_DEV_AUTH = os.getenv(
-    "ALLOW_DEV_AUTH", "1" if not TELEGRAM_BOT_TOKEN else "0"
-).strip().lower() in {"1", "true", "yes", "on"}
-TELEGRAM_AUTH_MAX_AGE = int(os.getenv("TELEGRAM_AUTH_MAX_AGE", "86400"))
+ALLOW_DEV_AUTH = os.getenv("ALLOW_DEV_AUTH", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+try:
+    TELEGRAM_AUTH_MAX_AGE = int(os.getenv("TELEGRAM_AUTH_MAX_AGE", "86400"))
+except ValueError:
+    TELEGRAM_AUTH_MAX_AGE = 86400
+
+MAX_INIT_DATA_LENGTH = 8192
+MAX_AUTH_BODY_BYTES = 1_000_000
+AUTH_FUTURE_SKEW_SECONDS = 300
 
 INIT_DATA_HEADER = "X-Telegram-Init-Data"
+
+
+def _dev_auth_allowed() -> bool:
+    """Обход подписи допустим только вне продакшена и при явном флаге."""
+    return bool(ALLOW_DEV_AUTH) and not IS_PRODUCTION
 
 
 def get_init_data(
@@ -44,7 +61,7 @@ def get_init_data(
 
 def start_param_from_init_data(init_data: str | None) -> str | None:
     """Достаёт start_param из initData (реф-код или payload диплинка)."""
-    if not init_data:
+    if not init_data or len(init_data) > MAX_INIT_DATA_LENGTH:
         return None
     try:
         value = dict(parse_qsl(init_data, keep_blank_values=True)).get("start_param")
@@ -126,7 +143,11 @@ async def link_referral(
 
 def _validate_signature(init_data: str) -> dict:
     if not TELEGRAM_BOT_TOKEN:
-        raise HTTPException(status_code=500, detail="TELEGRAM_BOT_TOKEN не настроен")
+        raise HTTPException(
+            status_code=503, detail="Авторизация Telegram не настроена"
+        )
+    if len(init_data) > MAX_INIT_DATA_LENGTH:
+        raise HTTPException(status_code=401, detail="Слишком большие данные Telegram")
 
     pairs = parse_qsl(init_data, keep_blank_values=True)
     data = dict(pairs)
@@ -146,10 +167,15 @@ def _validate_signature(init_data: str) -> dict:
         raise HTTPException(status_code=401, detail="Неверная подпись Telegram")
 
     try:
-        auth_date = int(data.get("auth_date", "0"))
-    except ValueError:
+        auth_date = int(data.get("auth_date", ""))
+    except (TypeError, ValueError):
         auth_date = 0
-    if TELEGRAM_AUTH_MAX_AGE > 0 and time.time() - auth_date > TELEGRAM_AUTH_MAX_AGE:
+    now = time.time()
+    if auth_date <= 0:
+        raise HTTPException(status_code=401, detail="В initData нет времени авторизации")
+    if auth_date > now + AUTH_FUTURE_SKEW_SECONDS:
+        raise HTTPException(status_code=401, detail="Некорректное время авторизации Telegram")
+    if TELEGRAM_AUTH_MAX_AGE > 0 and now - auth_date > TELEGRAM_AUTH_MAX_AGE:
         raise HTTPException(status_code=401, detail="Данные Telegram устарели, откройте приложение заново")
 
     try:
@@ -157,31 +183,52 @@ def _validate_signature(init_data: str) -> dict:
     except json.JSONDecodeError as exc:
         raise HTTPException(status_code=401, detail="Некорректный user в initData") from exc
 
-    if not user.get("id"):
+    if not isinstance(user, dict) or not user.get("id"):
         raise HTTPException(status_code=401, detail="В initData нет пользователя")
+    try:
+        if int(user["id"]) <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Некорректный user в initData") from None
     return user
+
+
+def _mark_online(telegram_id: int) -> None:
+    """Отмечает только уже проверенного игрока для счётчика онлайна."""
+    try:
+        import live_feed
+
+        live_feed.heartbeat(int(telegram_id))
+    except Exception:  # noqa: BLE001 — счётчик никогда не ломает запрос
+        pass
 
 
 def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
     """Сверяет присланный telegram_id с подписью Telegram.
 
-    Возвращает проверенный id. Если токен не настроен, пропускает запрос
-    (локальная разработка). Если токен настроен, но initData нет — запрос
-    отклоняется, кроме случая ALLOW_DEV_AUTH=1.
+    В продакшене без TELEGRAM_BOT_TOKEN запросы отклоняются (fail-closed).
+    В локальной разработке без подписи можно работать только при явном
+    ALLOW_DEV_AUTH=1 и только вне продакшена.
     """
-    # Живой игрок: отмечаем запрос для счётчика онлайна.
     try:
-        import live_feed
-
-        live_feed.heartbeat(int(requested_id))
-    except Exception:  # noqa: BLE001 — счётчик никогда не ломает запрос
-        pass
+        requested_id = int(requested_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+    if requested_id <= 0:
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id")
 
     if not TELEGRAM_BOT_TOKEN:
-        return requested_id
+        if _dev_auth_allowed():
+            _mark_online(requested_id)
+            return requested_id
+        raise HTTPException(
+            status_code=503,
+            detail="Авторизация Telegram не настроена: задайте TELEGRAM_BOT_TOKEN",
+        )
 
     if not init_data:
-        if ALLOW_DEV_AUTH:
+        if _dev_auth_allowed():
+            _mark_online(requested_id)
             return requested_id
         raise HTTPException(
             status_code=401,
@@ -190,11 +237,12 @@ def verify_telegram_id(requested_id: int, init_data: str | None) -> int:
 
     user = _validate_signature(init_data)
     authenticated_id = int(user["id"])
-    if authenticated_id != int(requested_id):
+    if authenticated_id != requested_id:
         raise HTTPException(
             status_code=403,
             detail="telegram_id не совпадает с подписью Telegram",
         )
+    _mark_online(authenticated_id)
     return authenticated_id
 
 
@@ -208,9 +256,17 @@ async def _body_value(request: Request, field: str):
     данные. Значение не считается доверенным — подпись проверяется ниже.
     """
     try:
+        raw_length = request.headers.get("content-length", "")
+        if raw_length and int(raw_length) > MAX_AUTH_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Слишком большое тело запроса")
+    except ValueError:
+        pass
+    try:
         body = await request.body()
     except Exception:  # noqa: BLE001 — тело может отсутствовать (GET)
         return None
+    if len(body) > MAX_AUTH_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Слишком большое тело запроса")
     if not body:
         return None
     content_type = request.headers.get("content-type", "")

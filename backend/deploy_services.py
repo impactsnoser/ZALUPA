@@ -12,9 +12,12 @@ import hmac
 import os
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 router = APIRouter(prefix="/api/deploy", tags=["deploy"])
+limiter = Limiter(key_func=get_remote_address)
 
 GITHUB_COMMIT_URL = "https://api.github.com/repos/impactsnoser/ZALUPA/commits/main"
 RAILWAY_GRAPHQL_URL = "https://backboard.railway.com/graphql/v2"
@@ -71,7 +74,9 @@ def _required_config() -> dict[str, str]:
 
 
 @router.post("/both")
+@limiter.limit("10/minute")
 async def deploy_both_services(
+    request: Request,
     x_deploy_token: str | None = Header(default=None, alias="X-Deploy-Token"),
 ):
     """Deploy the latest commit on main to the two fixed Railway services."""

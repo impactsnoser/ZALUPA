@@ -66,8 +66,24 @@ limiter = Limiter(key_func=get_remote_address)
 TOTAL_WEIGHT = 10_000
 
 
+def _ensure_same_user(user: User, telegram_id: int) -> None:
+    """Тело запроса не должно подменять владельца сессии."""
+    try:
+        requested = int(telegram_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+    if requested != int(user.telegram_id):
+        raise HTTPException(
+            status_code=403,
+            detail="telegram_id не совпадает с авторизованным пользователем",
+        )
+
+
 @router.get("/game-settings")
-async def public_game_settings(session: AsyncSession = Depends(get_session)):
+@limiter.limit("120/minute")
+async def public_game_settings(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
     """Expose active payout policy so players can see the configured factor."""
     return {
         "global_return_factor": await get_global_return_factor(session),
@@ -194,13 +210,18 @@ def _draw_prize(case: dict, luck: float = 1.0, return_factor: float = 1.0) -> di
 
 
 @router.get("/cases")
-async def list_cases(session: AsyncSession = Depends(get_session)):
+@limiter.limit("120/minute")
+async def list_cases(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
     """Публичный каталог с живыми ценами подарков из каталога."""
     return await _live_cases(session)
 
 
 @router.get("/free-case-status")
+@limiter.limit("120/minute")
 async def free_case_status(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -217,7 +238,9 @@ async def free_case_status(
 
 
 @router.get("/case-subscriptions")
+@limiter.limit("30/minute")
 async def case_subscriptions(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -584,7 +607,10 @@ class BattleJoinRequest(BaseModel):
 
 
 @router.get("/battles/cases")
-async def battle_cases(session: AsyncSession = Depends(get_session)):
+@limiter.limit("120/minute")
+async def battle_cases(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
     # Бесплатный ежедневный кейс не участвует в битвах (там обязательна ставка).
     return [
         _battle_card(case)
@@ -594,7 +620,9 @@ async def battle_cases(session: AsyncSession = Depends(get_session)):
 
 
 @router.get("/battles/lobby")
+@limiter.limit("60/minute")
 async def battle_lobby(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -623,7 +651,9 @@ async def battle_lobby(
 
 
 @router.get("/battles/mine")
+@limiter.limit("60/minute")
 async def my_battle(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -646,6 +676,7 @@ async def create_battle(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     case = _case(req.case_id)
     if case.get("free") or case["price"] <= 0:
         raise HTTPException(status_code=400, detail="Бесплатный кейс нельзя использовать в битве")
@@ -686,6 +717,7 @@ async def join_battle(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     notifications: list[tuple[int, str]] = []
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
@@ -769,7 +801,7 @@ async def join_battle(
                 int(user.telegram_id),
                 f"⚔️ Битва кейсов «{case['title']}» с {creator_label} разыграна.\n{opponent_result}",
             ))
-            view = await _battle_view(session, battle, req.telegram_id)
+            view = await _battle_view(session, battle, user.telegram_id)
     for chat_id, text in notifications:
         await telegram_bot.notify_user(chat_id, text)
     return view
@@ -846,7 +878,9 @@ async def rematch_battle(
 
 
 @router.get("/battles/{battle_id}")
+@limiter.limit("120/minute")
 async def get_battle(
+    request: Request,
     battle_id: str,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
@@ -868,12 +902,15 @@ async def get_battle(
 
 
 @router.post("/battles/{battle_id}/cancel")
+@limiter.limit("10/minute")
 async def cancel_battle(
+    request: Request,
     battle_id: str,
     req: BattleJoinRequest,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     async with session.begin():
         battle = await session.scalar(select(CaseBattle).where(CaseBattle.id == battle_id).with_for_update())
         if battle is None:
@@ -955,6 +992,7 @@ async def start_mines(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         return_factor = await get_global_return_factor(session)
@@ -1019,6 +1057,7 @@ async def open_mine(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         game = await session.scalar(
@@ -1085,6 +1124,7 @@ async def cashout_mines(
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
+    _ensure_same_user(user, req.telegram_id)
     async with session.begin():
         user = await _user_by_telegram_id(session, user.telegram_id, lock=True)
         game = await session.scalar(
@@ -1350,7 +1390,9 @@ class RocketCashoutRequest(BaseModel):
 
 
 @router.get("/rocket/round")
+@limiter.limit("120/minute")
 async def rocket_round(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -1414,6 +1456,7 @@ async def rocket_bet(
 ):
     """Сделать ставку в текущем раунде (до начала полёта)."""
 
+    _ensure_same_user(user, req.telegram_id)
     round_id = await _advance_round_state_tx(session)
 
     async with session.begin():
@@ -1479,6 +1522,7 @@ async def rocket_cashout(
 ):
     """Забрать выигрыш по текущему множителю (во время полёта)."""
 
+    _ensure_same_user(user, req.telegram_id)
     round_id = await _advance_round_state_tx(session)
 
     async with session.begin():
@@ -1546,7 +1590,9 @@ async def rocket_cashout(
 
 
 @router.get("/rocket/history")
+@limiter.limit("120/minute")
 async def rocket_history(
+    request: Request,
     limit: int = 14,
     session: AsyncSession = Depends(get_session),
 ):

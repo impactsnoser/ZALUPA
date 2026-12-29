@@ -120,7 +120,9 @@ def _log_admin(
 
 
 @router.get("/me")
+@limiter.limit("120/minute")
 async def admin_me(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -138,7 +140,9 @@ async def admin_me(
 
 
 @router.get("/users")
+@limiter.limit("60/minute")
 async def admin_users(
+    request: Request,
     telegram_id: int,
     q: str = Query(default="", max_length=64),
     session: AsyncSession = Depends(get_session),
@@ -326,7 +330,9 @@ async def _case_luck_values(session: AsyncSession) -> list[dict]:
 
 
 @router.get("/settings")
+@limiter.limit("60/minute")
 async def admin_settings(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -344,7 +350,9 @@ class GlobalReturnFactorRequest(BaseModel):
 
 
 @router.get("/vault")
+@limiter.limit("30/minute")
 async def admin_vault(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -470,7 +478,9 @@ def _promo_dict(promo: PromoCode) -> dict:
 
 
 @router.get("/promos")
+@limiter.limit("60/minute")
 async def admin_list_promos(
+    request: Request,
     telegram_id: int,
     limit: int = Query(50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
@@ -488,7 +498,7 @@ async def admin_list_promos(
 
 class PromoCreateRequest(BaseModel):
     code: str = Field(min_length=1, max_length=64)
-    amount_stars: int = Field(gt=0)
+    amount_stars: int = Field(gt=0, le=100_000 * STARS_PER_TON)
     uses_total: int = Field(ge=1, le=1_000_000)
     # None — без срока действия; иначе часы от момента создания (макс. год).
     expires_in_hours: int | None = Field(default=None, ge=1, le=365 * 24)
@@ -642,7 +652,9 @@ async def set_case_luck(
 
 
 @router.get("/actions")
+@limiter.limit("60/minute")
 async def admin_actions_log(
+    request: Request,
     telegram_id: int,
     limit: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
@@ -671,7 +683,9 @@ async def admin_actions_log(
 
 
 @router.get("/rtp")
+@limiter.limit("30/minute")
 async def admin_rtp(
+    request: Request,
     telegram_id: int,
     days: int = Query(default=7, ge=1, le=90),
     session: AsyncSession = Depends(get_session),

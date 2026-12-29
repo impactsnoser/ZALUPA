@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@ton/core':
-        specifier: ^0.63.1
-        version: 0.63.1(@ton/crypto@3.3.0)
       '@tonconnect/ui-react':
         specifier: ^5.0.3
         version: 5.0.3(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -380,11 +377,6 @@ packages:
     resolution: {integrity: sha512-mEiF5HO1QqCLXoNEfXVA1Tzo+cYsrqV7w9Juj2wdUFyW07JRenqMG225MvPwr3ZD9N1bFQj46X7r33iHxLUW0w==}
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
-
-  '@ton/core@0.63.1':
-    resolution: {integrity: sha512-hDWMjlKzc18W2E4OeV3hUP8ohRJNHPD4Wd1+AQJj8zshZyCRT0usrvnExgbNUTo/vntDqCGMzgYWbXxyaA+L4g==}
-    peerDependencies:
-      '@ton/crypto': '>=3.2.0'
 
   '@ton/crypto-primitives@2.1.0':
     resolution: {integrity: sha512-PQesoyPgqyI6vzYtCXw4/ZzevePc4VGcJtFwf08v10OevVJHVfW238KBdpj1kEDQkxWLeuNHEpTECNFKnP6tow==}
@@ -930,10 +922,6 @@ snapshots:
       '@tailwindcss/oxide': 4.2.2
       tailwindcss: 4.2.2
       vite: 8.0.5(@types/node@22.19.17)(jiti@2.6.1)
-
-  '@ton/core@0.63.1(@ton/crypto@3.3.0)':
-    dependencies:
-      '@ton/crypto': 3.3.0
 
   '@ton/crypto-primitives@2.1.0':
     dependencies:

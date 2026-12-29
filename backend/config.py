@@ -22,6 +22,33 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _is_production_env() -> bool:
+    """Определяет продакшен по явным переменным окружения.
+
+    На Railway считаем любое окружение продом: там нельзя молча уходить
+    в SQLite или принимать неподписанные запросы.
+    """
+    explicit = (
+        os.getenv("APP_ENV")
+        or os.getenv("ENVIRONMENT")
+        or os.getenv("ENV")
+        or ""
+    ).strip().lower()
+    if explicit in {"production", "prod"}:
+        return True
+    return any(
+        os.getenv(name)
+        for name in (
+            "RAILWAY_ENVIRONMENT",
+            "RAILWAY_ENVIRONMENT_NAME",
+            "RAILWAY_PROJECT_ID",
+        )
+    )
+
+
+IS_PRODUCTION = _is_production_env()
+
+
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
 # Сколько внутренних звёзд даёт 1 TON. Внутренняя валюта — звёзды (целые),
@@ -86,7 +113,8 @@ PUBLIC_BASE_URL = _public_base_url()
 
 # Секрет вебхука. Telegram присылает его в заголовке
 # X-Telegram-Bot-Api-Secret-Token. Если не задан, выводим стабильный
-# из токена бота — тогда он не меняется между редеплоями.
+# хэш из токена бота — тогда он не меняется между редеплоями и сам
+# токен не хранится в заголовке/настройках Telegram.
 _webhook_secret_env = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
 TELEGRAM_WEBHOOK_SECRET = _webhook_secret_env or (
     hashlib.sha256(TELEGRAM_BOT_TOKEN.encode("utf-8")).hexdigest()[:48]
@@ -185,12 +213,32 @@ VAULT_LOW_STARS_THRESHOLD = max(0, _env_int("VAULT_LOW_STARS_THRESHOLD", 100))
 # 0 = выдавать из каталога, резервировать при выводе (старое поведение).
 VAULT_RESERVE_REQUIRED = _env_int("VAULT_RESERVE_REQUIRED", 1) == 1
 
-# CORS origins для продакшена. Разделять запятыми.
+# CORS origins. Разделять запятыми.
 # Пример: https://t.me/YourBot,https://yourdomain.com
-# Если не задано — используется ["*"] (только для разработки).
-CORS_ORIGINS = tuple(
-    o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
-) or ("*",)
+# В продакшене по умолчанию список пуст (только same-origin через прокси
+# фронтенда). В локальной разработке разрешены localhost-адреса.
+# Wildcard "*" в продакшене игнорируется.
+def _parse_cors_origins() -> tuple[str, ...]:
+    configured = tuple(
+        o.strip().rstrip("/")
+        for o in os.getenv("CORS_ORIGINS", "").split(",")
+        if o.strip()
+    )
+    if configured:
+        if IS_PRODUCTION:
+            return tuple(o for o in configured if o != "*")
+        return configured
+    if IS_PRODUCTION:
+        return ()
+    return (
+        "http://localhost:5173",
+        "http://localhost:8443",
+        "http://127.0.0.1:8443",
+        "http://localhost:8000",
+    )
+
+
+CORS_ORIGINS = _parse_cors_origins()
 
 # URL Mini App для кнопки в приветственном сообщении бота (/start).
 # По умолчанию — первый http-origin из CORS_ORIGINS.

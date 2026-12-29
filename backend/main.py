@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -133,13 +134,13 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Mini App может открываться из Telegram Web, native WebView, или прямого домена.
 # CORS не является авторизацией: изменения баланса и игры отдельно проверяют initData.
-# CORS_ORIGINS из config — список разрешённых доменов (или ["*"] для разработки).
+# CORS_ORIGINS из config — явный список разрешённых доменов.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(CORS_ORIGINS),
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Telegram-Init-Data"],
 )
 app.include_router(wallet_router)
 app.include_router(games_router)
@@ -148,25 +149,62 @@ app.include_router(admin_router)
 app.include_router(deploy_router)
 
 
-@app.middleware("http")
-async def track_online(request: Request, call_next):
-    """Счётчик онлайна: помечаем запросы реальных игроков."""
-    live_feed.touch_from_headers(
-        request.headers.get("X-Telegram-Init-Data"),
-        request.query_params.get("telegram_id"),
+MAX_REQUEST_BODY_BYTES = 2_000_000
+
+
+def _apply_security_headers(request: Request, response) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
     )
-    return await call_next(request)
+    response.headers.setdefault(
+        "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+    )
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+    if request.url.scheme == "https" or forwarded_proto == "https":
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+
+
+@app.middleware("http")
+async def security_middleware(request: Request, call_next):
+    """Ограничивает размер тела запроса и добавляет защитные заголовки."""
+    raw_length = request.headers.get("content-length")
+    if raw_length is not None:
+        try:
+            content_length = int(raw_length)
+        except ValueError:
+            response = JSONResponse(
+                {"detail": "Некорректный Content-Length"}, status_code=400
+            )
+            _apply_security_headers(request, response)
+            return response
+        if content_length > MAX_REQUEST_BODY_BYTES:
+            response = JSONResponse(
+                {"detail": "Слишком большое тело запроса"}, status_code=413
+            )
+            _apply_security_headers(request, response)
+            return response
+    response = await call_next(request)
+    _apply_security_headers(request, response)
+    return response
 
 
 @app.get("/api/stats/online")
-async def stats_online():
+@limiter.limit("120/minute")
+async def stats_online(request: Request):
     """Сколько игроков в игре прямо сейчас (с небольшим бонусом)."""
     online, real = live_feed.online_counts()
     return {"online": online, "real": real, "bonus": live_feed.ONLINE_BONUS}
 
 
 @app.get("/api/feed/live")
+@limiter.limit("60/minute")
 async def feed_live(
+    request: Request,
     limit: int = 24,
     session: AsyncSession = Depends(get_session),
 ):
@@ -195,6 +233,19 @@ class CraftRequest(BaseModel):
     inventory_ids: list[int] = Field(
         min_length=CRAFT_MIN_ITEMS, max_length=CRAFT_MAX_ITEMS
     )
+
+
+def _ensure_same_user(user: User, telegram_id: int) -> None:
+    """Тело запроса не должно ссылаться на чужой telegram_id."""
+    try:
+        requested = int(telegram_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Некорректный telegram_id") from None
+    if requested != int(user.telegram_id):
+        raise HTTPException(
+            status_code=403,
+            detail="telegram_id не совпадает с авторизованным пользователем",
+        )
 
 
 def _gift_dict(gift: Gift) -> dict:
@@ -266,29 +317,28 @@ async def _cheapest_gift(session: AsyncSession) -> Gift | None:
 
 
 @app.get("/api/health")
-async def health(session: AsyncSession = Depends(get_session)):
-    """Проверка живости: Railway healthcheck и ручная диагностика."""
+@limiter.limit("120/minute")
+async def health(request: Request, session: AsyncSession = Depends(get_session)):
+    """Проверка живости: Railway healthcheck без раскрытия внутренних деталей."""
     try:
         await session.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — healthcheck должен вернуть понятный статус
         raise HTTPException(status_code=503, detail="База данных недоступна") from exc
     return {
         "status": "ok",
-        # Версия деплоя: Railway кладёт SHA коммита в RAILWAY_GIT_COMMIT_SHA.
         "version": (
             os.getenv("RAILWAY_GIT_COMMIT_SHA")
             or os.getenv("GIT_COMMIT_SHA")
             or "unknown"
         )[:12],
-        # Диагностика банка без походов в Telegram: видно, подключён ли вывод.
-        **await gift_vault.vault_flags(session),
-        # Диагностика синхронизации цен Getgems Public API.
-        "getgems_prices": getgems_prices.status(),
     }
 
 
 @app.get("/api/gifts")
-async def list_gifts(session: AsyncSession = Depends(get_session)):
+@limiter.limit("120/minute")
+async def list_gifts(
+    request: Request, session: AsyncSession = Depends(get_session)
+):
     gifts = (
         await session.scalars(select(Gift).order_by(Gift.price_stars.asc()))
     ).all()
@@ -296,7 +346,9 @@ async def list_gifts(session: AsyncSession = Depends(get_session)):
 
 
 @app.get("/api/user/{telegram_id}")
+@limiter.limit("120/minute")
 async def get_user_profile(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -327,7 +379,9 @@ async def get_user_profile(
 
 
 @app.post("/api/register")
+@limiter.limit("10/minute")
 async def register(
+    request: Request,
     req: RegisterRequest,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),
@@ -390,7 +444,9 @@ class SellAllRequest(BaseModel):
 
 
 @app.get("/api/inventory/{telegram_id}")
+@limiter.limit("120/minute")
 async def get_inventory(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -702,7 +758,9 @@ async def withdraw_inventory_item(
 
 
 @app.get("/api/inventory/withdrawals/{telegram_id}")
+@limiter.limit("120/minute")
 async def get_withdrawals(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -802,6 +860,8 @@ async def upgrade(
         req = UpgradeRequest.parse_obj(payload)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Некорректные параметры апгрейда") from exc
+
+    _ensure_same_user(user, req.telegram_id)
 
     if req.inventory_ids is not None and req.inventory_id is not None:
         raise HTTPException(status_code=400, detail="Укажите один способ выбора подарков")
@@ -1081,12 +1141,15 @@ def _craft_gift(gift: dict, value_stars: int) -> dict:
 
 
 @app.post("/api/craft/quote")
+@limiter.limit("60/minute")
 async def craft_quote(
+    request: Request,
     req: CraftRequest,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
     """Диапазон выпадения для набора предметов, без изменений в базе."""
+    _ensure_same_user(user, req.telegram_id)
 
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
@@ -1129,6 +1192,7 @@ async def craft_inventory(
     выдаётся ближайшим по цене реальным подарком. Может выпасть как дороже
     ставки, так и дешевле. Всё считается на сервере.
     """
+    _ensure_same_user(user, req.telegram_id)
     if len(set(req.inventory_ids)) != len(req.inventory_ids):
         raise HTTPException(status_code=400, detail="Предметы не должны повторяться")
 

@@ -36,7 +36,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from gifts import GIFTS
 
-from config import GETGEMS_API_KEY, STARS_PER_TON, WELCOME_STARS
+from config import GETGEMS_API_KEY, IS_PRODUCTION, STARS_PER_TON, WELCOME_STARS
 
 TEST_TELEGRAM_ID = 123456789
 
@@ -70,12 +70,9 @@ def _database_url() -> str:
     if raw:
         return _normalize_url(raw)
 
-    # На Railway без DATABASE_URL лучше упасть сразу, чем тихо писать в
+    # В продакшене без DATABASE_URL лучше упасть сразу, чем тихо писать в
     # эфемерный SQLite и потерять данные при следующем деплое.
-    if any(
-        os.getenv(name)
-        for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID")
-    ):
+    if IS_PRODUCTION:
         raise RuntimeError(
             "DATABASE_URL не задан. Подключите внешний Postgres и добавьте "
             "переменную DATABASE_URL в настройках сервиса."
@@ -761,6 +758,7 @@ async def _migrate_users(connection) -> None:
                 ALTER TABLE users
                 ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE,
                 ADD COLUMN IF NOT EXISTS luck_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+                ADD COLUMN IF NOT EXISTS has_access BOOLEAN NOT NULL DEFAULT FALSE,
                 ADD COLUMN IF NOT EXISTS ref_code VARCHAR UNIQUE,
                 ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id)
                 """
@@ -776,6 +774,10 @@ async def _migrate_users(connection) -> None:
         if "luck_multiplier" not in existing:
             await connection.execute(
                 text("ALTER TABLE users ADD COLUMN luck_multiplier FLOAT NOT NULL DEFAULT 1.0")
+            )
+        if "has_access" not in existing:
+            await connection.execute(
+                text("ALTER TABLE users ADD COLUMN has_access BOOLEAN NOT NULL DEFAULT 0")
             )
         if "ref_code" not in existing:
             await connection.execute(
@@ -918,22 +920,7 @@ async def seed_db() -> None:
     """Идемпотентно синхронизирует каталог и начальные данные."""
     async with SessionLocal() as session:
         async with session.begin():
-            # Авто-миграция: добавить колонку has_access если её нет (для PostgreSQL)
-            from sqlalchemy import text, inspect
-            try:
-                result = await session.execute(text("""
-                    SELECT column_name FROM information_schema.columns 
-                    WHERE table_name = 'users' AND column_name = 'has_access'
-                """))
-                if not result.scalar():
-                    await session.execute(text(
-                        "ALTER TABLE users ADD COLUMN has_access BOOLEAN NOT NULL DEFAULT FALSE"
-                    ))
-                    await session.flush()
-                    print("Migration: added has_access column to users")
-            except Exception as e:
-                # На SQLite или если таблицы ещё нет — игнорируем
-                pass
+            # Колонка has_access мигрируется в init_db/_migrate_users.
 
             # Каталог Telegram-подарков нужен для выбора целей апгрейда.
             # Цены в gifts.py указаны в TON; внутренняя валюта хранится в Stars
@@ -975,60 +962,63 @@ async def seed_db() -> None:
                     gift.image_url = image
             await session.flush()
 
-            user = await session.scalar(
-                select(User).where(User.telegram_id == TEST_TELEGRAM_ID)
-            )
-            if user is None:
-                user = User(
-                    telegram_id=TEST_TELEGRAM_ID,
-                    username="test_user",
-                    balance_stars=WELCOME_STARS,
+            # Тестовый аккаунт создаём только в локальной разработке.
+            # В продакшене seed_db не должен заводить пользователей.
+            if not IS_PRODUCTION:
+                user = await session.scalar(
+                    select(User).where(User.telegram_id == TEST_TELEGRAM_ID)
                 )
-                session.add(user)
-                await session.flush()
-                session.add(
-                    WalletTransaction(
-                        user_id=user.id,
-                        amount=WELCOME_STARS,
-                        kind="welcome",
-                        label="Приветственный баланс",
-                        balance_after=WELCOME_STARS,
+                if user is None:
+                    user = User(
+                        telegram_id=TEST_TELEGRAM_ID,
+                        username="test_user",
+                        balance_stars=WELCOME_STARS,
                     )
-                )
-
-            inventory_count = await session.scalar(
-                select(func.count())
-                .select_from(InventoryItem)
-                .where(InventoryItem.user_id == user.id)
-            )
-            if inventory_count == 0:
-                cheapest = await session.scalar(
-                    select(Gift).order_by(Gift.price_stars.asc()).limit(1)
-                )
-                if cheapest is not None:
-                    session.add(
-                        InventoryItem(user_id=user.id, gift_id=cheapest.id)
-                    )
-
-            # Тестовому аккаунту из прошлой версии один раз выдаём стартовый
-            # баланс: раньше поле balance_stars не использовалось.
-            if user.balance_stars < WELCOME_STARS:
-                history_count = await session.scalar(
-                    select(func.count())
-                    .select_from(WalletTransaction)
-                    .where(WalletTransaction.user_id == user.id)
-                )
-                if history_count == 0:
-                    user.balance_stars = WELCOME_STARS
+                    session.add(user)
+                    await session.flush()
                     session.add(
                         WalletTransaction(
                             user_id=user.id,
                             amount=WELCOME_STARS,
                             kind="welcome",
-                            label="Стартовый баланс",
+                            label="Приветственный баланс",
                             balance_after=WELCOME_STARS,
                         )
                     )
+
+                inventory_count = await session.scalar(
+                    select(func.count())
+                    .select_from(InventoryItem)
+                    .where(InventoryItem.user_id == user.id)
+                )
+                if inventory_count == 0:
+                    cheapest = await session.scalar(
+                        select(Gift).order_by(Gift.price_stars.asc()).limit(1)
+                    )
+                    if cheapest is not None:
+                        session.add(
+                            InventoryItem(user_id=user.id, gift_id=cheapest.id)
+                        )
+
+                # Тестовому аккаунту из прошлой версии один раз выдаём стартовый
+                # баланс: раньше поле balance_stars не использовалось.
+                if user.balance_stars < WELCOME_STARS:
+                    history_count = await session.scalar(
+                        select(func.count())
+                        .select_from(WalletTransaction)
+                        .where(WalletTransaction.user_id == user.id)
+                    )
+                    if history_count == 0:
+                        user.balance_stars = WELCOME_STARS
+                        session.add(
+                            WalletTransaction(
+                                user_id=user.id,
+                                amount=WELCOME_STARS,
+                                kind="welcome",
+                                label="Стартовый баланс",
+                                balance_after=WELCOME_STARS,
+                            )
+                        )
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:

@@ -7,10 +7,8 @@ ONLINE_WINDOW_SECONDS секунд плюс ONLINE_BONUS для наглядно
 
 from __future__ import annotations
 
-import json
 import time
 from threading import Lock
-from urllib.parse import parse_qsl
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,24 +42,6 @@ def online_counts() -> tuple[int, int]:
     with _lock:
         real = sum(1 for seen in _seen.values() if now - seen <= ONLINE_WINDOW_SECONDS)
     return real + ONLINE_BONUS, real
-
-
-def touch_from_headers(
-    init_data: str | None, telegram_id_param: str | None
-) -> None:
-    """Достаёт Telegram ID из подписи или query — для счётчика онлайна."""
-    if init_data:
-        try:
-            pairs = dict(parse_qsl(init_data, keep_blank_values=True))
-            user = json.loads(pairs.get("user") or "{}")
-            user_id = int(user.get("id") or 0)
-        except (ValueError, TypeError):
-            user_id = 0
-        if user_id:
-            heartbeat(user_id)
-            return
-    if telegram_id_param and telegram_id_param.isdigit():
-        heartbeat(int(telegram_id_param))
 
 
 def record_win(

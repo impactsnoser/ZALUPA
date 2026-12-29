@@ -364,7 +364,9 @@ async def build_status(
 
 
 @router.get("/giveaway/status")
+@limiter.limit("120/minute")
 async def giveaway_status(
+    request: Request,
     user: User = Depends(get_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -443,7 +445,9 @@ def _audit(
 
 
 @router.get("/admin/giveaways")
+@limiter.limit("60/minute")
 async def admin_list_giveaways(
+    request: Request,
     telegram_id: int,
     session: AsyncSession = Depends(get_session),
     init_data: str | None = Depends(get_init_data),

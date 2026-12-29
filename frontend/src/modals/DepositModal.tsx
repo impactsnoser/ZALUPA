@@ -13,6 +13,13 @@ const TON_AMOUNTS = [1, 2, 5, 10];
 
 const delay = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
+function safeInvoiceLink(link: string | null | undefined): string | null {
+  const value = (link || "").trim();
+  if (value.length > 2048 || /[\s\u0000-\u001f]/.test(value)) return null;
+  if (!value.startsWith("https://t.me/") && !value.startsWith("https://telegram.me/")) return null;
+  return value;
+}
+
 type DepositModalProps = {
   telegramId: number;
   starsPerTon: number;
@@ -43,6 +50,7 @@ function DepositModalInner({
   const [depositStars, setDepositStars] = useState(0);
 
   const tonRate = starsPerTon > 0 ? starsPerTon : 100;
+  const pendingStarsLink = pendingStars ? safeInvoiceLink(pendingStars.invoice_link) : null;
   const amountValid = method === "stars"
     ? Number.isInteger(amount) && amount >= 1 && amount <= 10_000
     : amount >= 0.5 && amount <= 1000;
@@ -114,9 +122,14 @@ function DepositModalInner({
     setNote("");
     try {
       const invoice = await api.depositStars(telegramId, amount);
-      setPendingStars(invoice);
+      const invoiceLink = safeInvoiceLink(invoice.invoice_link);
+      if (!invoiceLink) {
+        setError("Сервер вернул некорректную ссылку на оплату.");
+        return;
+      }
+      setPendingStars({ ...invoice, invoice_link: invoiceLink });
       if (tg?.openInvoice) {
-        tg.openInvoice(invoice.invoice_link, (status) => {
+        tg.openInvoice(invoiceLink, (status) => {
           if (status === "paid") void waitForStarsCredit(invoice);
           else if (status === "cancelled") setError("Оплата отменена.");
           else if (status === "failed") setError("Оплата не прошла. Попробуйте ещё раз.");
@@ -254,8 +267,8 @@ function DepositModalInner({
               <button className="btn primary wide" onClick={payStars} disabled={busy || !amountValid}>
                 {busy ? "Создаём счёт…" : `Пополнить на ${fmt(amount / tonRate)} TON`}
               </button>
-              {pendingStars && !tg?.openInvoice && (
-                <a className="btn gold wide" href={pendingStars.invoice_link} target="_blank" rel="noreferrer">
+              {pendingStars && !tg?.openInvoice && pendingStarsLink && (
+                <a className="btn gold wide" href={pendingStarsLink} target="_blank" rel="noopener noreferrer">
                   Открыть счёт в Telegram
                 </a>
               )}
