@@ -6,8 +6,10 @@
  *
  * Порядок поиска:
  *   1. window.__PRESENTKLEIN_API_URL__ — рантайм-переопределение (если понадобится);
- *   2. VITE_API_URL из окружения сборки;
- *   3. localhost — только для локальной разработки.
+ *   2. в dev-режиме — VITE_API_URL или localhost;
+ *   3. в продакшене — same-origin "" (запросы идут через прокси serve.mjs).
+ *      VITE_API_URL в продакшене игнорируется: он может остаться в старых
+ *      настройках Railway и увести Mini App на чужой/недоступный origin.
  */
 import type { CaseDef, Prize } from "./data/cases";
 import { tg } from "./telegram";
@@ -40,13 +42,16 @@ function resolveApiUrl(): string {
   // even when preflight/CORS are valid. Production serves /api through the
   // same-origin proxy in serve.mjs, so an empty base URL is the safe default.
   const fromWindow = typeof window !== "undefined" ? window.__PRESENTKLEIN_API_URL__ : undefined;
-  const configured = parseApiUrl(fromWindow || import.meta.env.VITE_API_URL);
-  if (configured) return configured;
-  if (import.meta.env.DEV) return "http://127.0.0.1:8000";
+  const runtime = parseApiUrl(fromWindow);
+  if (runtime) return runtime;
+  if (import.meta.env.DEV) {
+    return parseApiUrl(import.meta.env.VITE_API_URL) || "http://127.0.0.1:8000";
+  }
   return "";
 }
 
 export const API_URL = resolveApiUrl();
+const API_LABEL = API_URL || (typeof window !== "undefined" ? window.location.origin : "same-origin");
 
 /** Должен совпадать с MARGIN_COEF на бэкенде (только для предпросмотра шанса). */
 export const MARGIN = 0.92;
@@ -586,7 +591,7 @@ async function requestOnce<T>(path: string, init?: RequestInit, includeTelegramI
       : `сбой запроса (${browserFailure})`;
     console.error(`[api] ${url} — ${reason}; origin=${pageOrigin}; online=${online}`, err);
     const error = new Error(
-      `Нет связи с API: ${API_URL} (${reason}). ` +
+      `Нет связи с API: ${API_LABEL} (${reason}). ` +
         `Страница: ${pageOrigin}; сеть браузера: ${online}.`,
     );
     error.name = "NetworkError";
@@ -615,8 +620,8 @@ async function requestOnce<T>(path: string, init?: RequestInit, includeTelegramI
     const preview = raw.replace(/\s+/g, " ").slice(0, 120);
     console.error(`[api] ${url} — ожидался JSON, пришёл ${contentType || "текст"}`, preview);
     throw new Error(
-      `Адрес API (${API_URL}) вернул HTML/текст вместо JSON. ` +
-        "Похоже, VITE_API_URL указывает на фронтенд или заглушку, а не на FastAPI. " +
+      `Адрес API (${API_LABEL}) вернул HTML/текст вместо JSON. ` +
+        "Похоже, прокси /api указывает на фронтенд или заглушку, а не на FastAPI. " +
         `Начало ответа: ${preview}`,
     );
   }
